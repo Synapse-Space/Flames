@@ -1,0 +1,66 @@
+<meta charset="utf-8">
+<title>Flames</title>
+<style>
+  html, body {
+    margin: 0; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font: 12px/1.4 system-ui, sans-serif;
+  }
+
+  #stage {
+    position: absolute; inset: 0;
+    display: grid;
+    place-items: center;
+    align-content: center;
+  }
+
+  #orb {
+    width: 180px; height: 90px;
+    -webkit-app-region: drag;
+    cursor: grab;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    transition: filter .4s ease;
+    filter: drop-shadow(0 0 10px rgba(80, 160, 255, .45));
+  }
+
+  #stage.error #orb { filter: drop-shadow(0 0 14px rgba(255, 60, 60, .6)); }
+
+  #route {
+    position: absolute; top: 6px; right: 10px;
+    font-size: 9px; letter-spacing: .08em; text-transform: uppercase;
+    color: rgba(150, 190, 255, .75);
+    opacity: 0; transition: opacity .3s ease;
+  }
+  #route.show { opacity: 1; }
+  #stage.error #route { color: rgba(255, 140, 140, .8); }
+
+  #caption {
+    max-width: 210px;
+    margin-top: 4px;
+    padding: 5px 9px;
+    border-radius: 9px;
+    text-align: center;
+    color: #eaf2ff;
+    background: rgba(10, 16, 28, .74);
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    transition: opacity .3s ease;
+    pointer-events: none;
+  }
+  #caption.show { opacity: 1; }
+</style>
+
+<div id="stage" class="idle">
+  <div id="route"></div>
+  <div id="orb"></div>
+  <div id="caption"></div>
+</div>
+
+<script src="node_modules/siriwave/dist/siriwave.umd.min.js"></script>
+<script src="avatar.js"></script>

@@ -1,0 +1,14 @@
+{
+  "name": "flames-overlay",
+  "version": "1.0.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.4.11"
+  },
+  "dependencies": {
+    "siriwave": "^2.4.0"
+  }
+}
