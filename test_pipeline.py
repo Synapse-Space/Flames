@@ -63,6 +63,66 @@ def test_sse_delta_preserves_whitespace_content():
     assert llm.sse_delta('data: {"choices":[{"delta":{"content":" "}}]}') == " "
 
 
+def test_guard_first_token_passes_through():
+    import asyncio, llm
+
+    async def gen():
+        for c in ["a", "b", "c"]:
+            yield c
+
+    async def go():
+        return [x async for x in llm.guard_first_token(gen(), 1.0)]
+
+    assert asyncio.run(go()) == ["a", "b", "c"]
+
+
+def test_guard_first_token_times_out_before_first_chunk():
+    import asyncio, llm
+
+    async def slow():
+        await asyncio.sleep(5)
+        yield "too late"
+
+    async def go():
+        return [x async for x in llm.guard_first_token(slow(), 0.05)]
+
+    try:
+        asyncio.run(go())
+    except asyncio.TimeoutError:
+        return
+    assert False, "expected TimeoutError"
+
+
+def test_guard_first_token_does_not_time_out_slow_tail():
+    """Only the FIRST token is deadlined; a slow second token must not abort."""
+    import asyncio, llm
+
+    async def slow_tail():
+        yield "fast"
+        await asyncio.sleep(0.2)
+        yield "slow"
+
+    async def go():
+        return [x async for x in llm.guard_first_token(slow_tail(), 0.05)]
+
+    assert asyncio.run(go()) == ["fast", "slow"]
+
+
+def test_cloud_client_requires_credential():
+    import os, llm, config
+    cfg = config.load_config()
+    saved = os.environ.pop(cfg.cloud.api_key_env, None)
+    try:
+        try:
+            llm.CloudClient(cfg)
+        except llm.CloudAuthError:
+            return
+        assert False, "expected CloudAuthError when env var is absent"
+    finally:
+        if saved is not None:
+            os.environ[cfg.cloud.api_key_env] = saved
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

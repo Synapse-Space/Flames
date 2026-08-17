@@ -27,3 +27,58 @@ def sse_delta(line):
     # `content` may legitimately be a single space, so test for None,
     # not for falsiness.
     return content if content else None
+
+
+import asyncio
+import os
+
+import httpx
+
+
+class CloudAuthError(RuntimeError):
+    pass
+
+
+async def guard_first_token(agen, timeout):
+    """Deadline only the first token, then stream freely.
+
+    Raises asyncio.TimeoutError if nothing arrives within `timeout`.
+    A slow tail is fine — the user is already hearing audio by then.
+    """
+    it = agen.__aiter__()
+    first = await asyncio.wait_for(it.__anext__(), timeout)
+    yield first
+    async for chunk in it:
+        yield chunk
+
+
+class CloudClient:
+    name = "cloud"
+
+    def __init__(self, cfg):
+        key = os.environ.get(cfg.cloud.api_key_env)
+        if not key:
+            raise CloudAuthError(
+                f"env var {cfg.cloud.api_key_env} is not set"
+            )
+        self._url = cfg.cloud.base_url.rstrip("/") + "/chat/completions"
+        self._model = cfg.cloud.model
+        # If the endpoint turns out to use x-api-key instead of Bearer,
+        # this becomes {"x-api-key": key}.
+        self._headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        }
+
+    async def stream(self, messages):
+        body = {"model": self._model, "messages": messages, "stream": True}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as c:
+            async with c.stream("POST", self._url, json=body,
+                                headers=self._headers) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    delta = sse_delta(line)
+                    if delta is DONE:
+                        return
+                    if delta is not None:
+                        yield delta
