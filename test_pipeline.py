@@ -123,6 +123,29 @@ def test_cloud_client_requires_credential():
             os.environ[cfg.cloud.api_key_env] = saved
 
 
+def test_local_client_matches_cloud_interface():
+    import inspect, llm, config
+    cfg = config.load_config()
+    local = llm.LocalClient(cfg)
+    assert local.name == "local"
+    assert inspect.isasyncgenfunction(local.stream)
+
+
+def test_local_client_streams_from_ollama():
+    """Integration: requires `ollama serve` and qwen2.5:1.5b pulled."""
+    import asyncio, llm, config
+
+    async def go():
+        out = []
+        async for d in llm.LocalClient(config.load_config()).stream(
+                [{"role": "user", "content": "Say the single word: ready"}]):
+            out.append(d)
+        return "".join(out)
+
+    text = asyncio.run(go())
+    assert text.strip(), "local model produced no text"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

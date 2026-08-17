@@ -82,3 +82,30 @@ class CloudClient:
                         return
                     if delta is not None:
                         yield delta
+
+
+class LocalClient:
+    name = "local"
+
+    def __init__(self, cfg):
+        self._url = cfg.local.ollama_url.rstrip("/") + "/api/chat"
+        self._model = cfg.local.model
+
+    async def stream(self, messages):
+        body = {"model": self._model, "messages": messages, "stream": True,
+                "think": False}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=2.0)) as c:
+            async with c.stream("POST", self._url, json=body) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    content = obj.get("message", {}).get("content")
+                    if content:
+                        yield content
+                    if obj.get("done"):
+                        return
