@@ -146,6 +146,58 @@ def test_local_client_streams_from_ollama():
     assert text.strip(), "local model produced no text"
 
 
+def test_router_defaults_to_cloud():
+    import llm, config
+    r = llm.Router(config.load_config())
+    r.set_private(False)
+    assert r.choose(now=1000.0) == "cloud"
+
+
+def test_router_private_mode_forces_local():
+    import llm, config
+    r = llm.Router(config.load_config())
+    r.set_private(True)
+    assert r.choose(now=1000.0) == "local"
+    r.set_private(False)
+    assert r.choose(now=1000.0) == "cloud"
+
+
+def test_router_open_circuit_forces_local_then_recovers():
+    import llm, config
+    cfg = config.load_config()
+    r = llm.Router(cfg)
+    r.set_private(False)
+    r.trip(now=1000.0)
+    assert r.choose(now=1000.0) == "local"
+    assert r.choose(now=1000.0 + cfg.cloud.circuit_open_s - 1) == "local"
+    assert r.choose(now=1000.0 + cfg.cloud.circuit_open_s + 1) == "cloud"
+
+
+def test_router_local_only_when_cloud_unavailable():
+    """No credential means the router must never choose cloud."""
+    import os, llm, config
+    cfg = config.load_config()
+    saved = os.environ.pop(cfg.cloud.api_key_env, None)
+    try:
+        r = llm.Router(cfg)
+        r.set_private(False)
+        assert r.choose(now=1000.0) == "local"
+        assert r.client("local").name == "local"
+    finally:
+        if saved is not None:
+            os.environ[cfg.cloud.api_key_env] = saved
+
+
+def test_private_command_detection():
+    import llm
+    assert llm.private_command("go private") is True
+    assert llm.private_command("Flames, private mode please") is True
+    assert llm.private_command("go public") is False
+    assert llm.private_command("public mode") is False
+    assert llm.private_command("what is a private method in python") is None
+    assert llm.private_command("explain public key crypto") is None
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

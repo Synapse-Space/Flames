@@ -109,3 +109,58 @@ class LocalClient:
                         yield content
                     if obj.get("done"):
                         return
+
+
+import re
+
+import config as _config
+
+_PRIVATE_ON = re.compile(r"\b(go|going|switch to)\s+private\b|\bprivate mode\b", re.I)
+_PRIVATE_OFF = re.compile(r"\b(go|going|switch to)\s+public\b|\bpublic mode\b", re.I)
+
+
+def private_command(text):
+    """True = enable private mode, False = disable, None = not a command."""
+    if _PRIVATE_ON.search(text):
+        return True
+    if _PRIVATE_OFF.search(text):
+        return False
+    return None
+
+
+class Router:
+    """Picks cloud or local. Cloud is the default; local is the safety net."""
+
+    def __init__(self, cfg):
+        self._cfg = cfg
+        self._circuit_open_s = cfg.cloud.circuit_open_s
+        self._opened_at = None
+        self.private = _config.load_state().get(
+            "private_mode", cfg.ui.private_mode)
+        self._local = LocalClient(cfg)
+        try:
+            self._cloud = CloudClient(cfg)
+        except CloudAuthError:
+            self._cloud = None  # no credential: local is the only option
+
+    def set_private(self, value):
+        self.private = bool(value)
+        _config.save_state({"private_mode": self.private})
+
+    def trip(self, now):
+        """Record a cloud failure; skip cloud entirely for circuit_open_s."""
+        self._opened_at = now
+
+    # ponytail: crude timestamp breaker, no half-open probing. Add exponential
+    # backoff only if flapping is actually observed.
+    def choose(self, now):
+        if self._cloud is None or self.private:
+            return "local"
+        if self._opened_at is not None:
+            if now - self._opened_at < self._circuit_open_s:
+                return "local"
+            self._opened_at = None
+        return "cloud"
+
+    def client(self, name):
+        return self._cloud if name == "cloud" else self._local
