@@ -435,6 +435,33 @@ def test_listen_once_ignores_empty_transcript():
     assert main.STATE == "idle"
 
 
+def test_ws_client_messages_are_dispatched():
+    import asyncio, main
+    activated = []
+    saved = main.listen_once
+
+    async def fake_listen():
+        activated.append(True)
+
+    main.listen_once = fake_listen
+    try:
+        asyncio.run(main.handle_client_message({"type": "activate"}))
+        asyncio.run(main.handle_client_message({"type": "move", "x": 11, "y": 22}))
+        asyncio.run(main.handle_client_message({"type": "bogus"}))  # must not raise
+    finally:
+        main.listen_once = saved
+    assert activated == [True]
+    import config
+    assert config.load_state()["x"] == 11
+
+
+def test_cancel_stops_speech_and_returns_to_idle():
+    import asyncio, main
+    asyncio.run(main.set_state("speaking"))
+    asyncio.run(main.handle_client_message({"type": "cancel"}))
+    assert main.STATE == "idle"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

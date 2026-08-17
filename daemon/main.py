@@ -10,6 +10,7 @@ import config
 import llm
 import stt
 import tts
+import websockets
 
 CFG = config.load_config()
 ROUTER = llm.Router(CFG)
@@ -170,6 +171,54 @@ async def voice_loop():
         await listen_once()
 
 
+_ACTIVE_TASK = None
+
+
+async def handle_client_message(msg):
+    """Dispatch one overlay -> daemon message. Unknown types are ignored."""
+    global _ACTIVE_TASK
+    kind = msg.get("type")
+    if kind == "activate":
+        if _ACTIVE_TASK is None or _ACTIVE_TASK.done():
+            _ACTIVE_TASK = asyncio.ensure_future(listen_once())
+            await asyncio.sleep(0)  # let the task actually start
+        return
+    if kind == "cancel":
+        tts.stop_speaking()
+        if _ACTIVE_TASK is not None and not _ACTIVE_TASK.done():
+            _ACTIVE_TASK.cancel()
+        await set_state("idle")
+        return
+    if kind == "move":
+        config.save_state({"x": msg.get("x"), "y": msg.get("y")})
+        return
+
+
+async def ws_handler(ws):
+    _CLIENTS.add(ws)
+    await ws.send(json.dumps({"type": "state", "value": STATE}))
+    try:
+        async for raw in ws:
+            try:
+                await handle_client_message(json.loads(raw))
+            except json.JSONDecodeError:
+                continue
+    except websockets.ConnectionClosed:
+        pass
+    finally:
+        _CLIENTS.discard(ws)
+
+
+async def serve():
+    """Run the WS server alongside the voice loop until interrupted."""
+    stt.warmup(CFG)
+    await tts.ensure_filler(CFG)
+    async with websockets.serve(ws_handler, "127.0.0.1", CFG.ui.ws_port):
+        print(f"flames listening on ws://127.0.0.1:{CFG.ui.ws_port}", flush=True)
+        await set_state("idle")
+        await asyncio.Future()   # run forever
+
+
 def main():
     ap = argparse.ArgumentParser(prog="flames")
     ap.add_argument("--text", action="store_true",
@@ -180,7 +229,10 @@ def main():
     if args.text:
         asyncio.run(text_loop(speak_aloud=not args.silent))
     else:
-        asyncio.run(voice_loop())
+        try:
+            asyncio.run(serve())
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":
