@@ -17,11 +17,17 @@ def rms_s16le(b, gain=4.0):
 
     `gain` is a calibration knob: raw speech RMS sits well below full scale,
     so the animation needs it scaled up to be visible.
+
+    Subtracts the block's DC offset before measuring: some mic hardware
+    (observed on an AMD acp6x codec) reports a constant bias of several
+    thousand out of 32768 even in silence, which would otherwise dominate
+    the RMS and make silence read as loud as speech.
     """
     usable = len(b) // 2 * 2
     if usable == 0:
         return 0.0
     samples = np.frombuffer(b[:usable], dtype="<i2").astype(np.float32)
+    samples = samples - samples.mean()
     level = float(np.sqrt(np.mean(samples * samples)) / 32768.0 * gain)
     return min(1.0, max(0.0, level))
 

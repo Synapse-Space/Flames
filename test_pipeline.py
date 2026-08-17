@@ -10,7 +10,7 @@ def test_config_loads_with_dotted_access():
     cfg = config.load_config()
     assert cfg.cloud.base_url == "https://maxai.knowmax.in/llm"
     assert cfg.local.model == "qwen2.5:1.5b"
-    assert cfg.audio.silence_ms == 700
+    assert cfg.audio.silence_ms == 1200
     assert isinstance(cfg.tts.min_chunk_chars, int)
 
 
@@ -297,6 +297,23 @@ def test_rms_is_monotonic_in_amplitude():
     quiet = struct.pack("<512h", *([1000, -1000] * 256))
     louder = struct.pack("<512h", *([4000, -4000] * 256))
     assert 0.0 < audio.rms_s16le(quiet) < audio.rms_s16le(louder) <= 1.0
+
+
+def test_rms_ignores_dc_offset():
+    """Regression: some mic hardware reports a constant bias even in
+    silence (observed: ~3884/32768 on an AMD acp6x codec). A buffer that
+    is a constant (zero-variance) signal must read as silent regardless
+    of where that constant sits, or a biased mic can never detect
+    silence at all."""
+    import audio, struct
+    biased_silence = struct.pack("<512h", *([3884] * 512))
+    assert audio.rms_s16le(biased_silence) == 0.0
+
+    # A small AC wiggle riding on top of a large bias must still read as
+    # quiet, not loud — the bias must not swamp real signal detection.
+    small_wiggle_on_bias = struct.pack(
+        "<512h", *([3884 + (50 if i % 2 == 0 else -50) for i in range(512)]))
+    assert audio.rms_s16le(small_wiggle_on_bias) < 0.1
 
 
 def test_rms_handles_odd_length_and_empty_buffers():

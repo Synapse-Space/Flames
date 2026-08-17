@@ -20,13 +20,20 @@ min_chunk_chars = 25
 level_gain = 4.0
 
 [audio]
-silence_ms = 700
-rms_threshold = 0.015
+# how long a trailing quiet stretch must last before we treat you as done
+silence_ms = 1200
+# ponytail: simple RMS threshold VAD. Calibrated against this machine's real
+# mic (AMD acp6x codec): after fixing the DC-offset bug in rms_s16le, floor
+# avg ~0.07, speech avg ~0.05 (fan/hardware self-noise dominates, so the
+# dynamic range between silence and speech is narrow). If this misfires in
+# daily use, swap for a real VAD (webrtcvad/silero-vad) instead of just
+# tuning this number further.
+rms_threshold = 0.045
 max_record_s = 30
 
 [ui]
 ws_port = 8765
-hotkey = "<cmd>+<space>"
+hotkey = "<ctrl>+<alt>+<space>"
 private_mode = false
 
 [system]
