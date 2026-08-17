@@ -7,6 +7,7 @@ import time
 
 import config
 import llm
+import tts
 
 CFG = config.load_config()
 ROUTER = llm.Router(CFG)
@@ -62,32 +63,60 @@ async def _stream_with_fallback(messages):
         raise
 
 
-async def respond(text):
-    """Full text->text path. Returns the complete reply."""
+async def speak_reply(deltas):
+    """Consume reply deltas, speaking each sentence as soon as it completes."""
+    chunker = tts.Chunker(CFG.tts.min_chunk_chars)
+    parts = []
+
+    async def on_level(v):
+        await emit("level", rms=v)
+
+    async for delta in deltas:
+        parts.append(delta)
+        await emit("reply", delta=delta)
+        for sentence in chunker.feed(delta):
+            await set_state("speaking")
+            await tts.speak(sentence, CFG, on_level)
+    tail = chunker.flush()
+    if tail:
+        await set_state("speaking")
+        await tts.speak(tail, CFG, on_level)
+    return "".join(parts)
+
+
+async def respond(text, speak_aloud=True):
+    """Full text->text (and optionally ->speech) path. Returns the reply."""
+    tts.stop_speaking()
+
     cmd = llm.private_command(text)
     if cmd is not None:
         ROUTER.set_private(cmd)
         reply = ("Private mode on. Staying local."
                  if cmd else "Private mode off. Using the cloud again.")
         await emit("reply", delta=reply)
+        if speak_aloud:
+            await set_state("speaking")
+            await tts.speak(reply, CFG, lambda v: emit("level", rms=v))
+        await set_state("idle")
         return reply
 
     await set_state("thinking")
     messages = [{"role": "system", "content": CFG.system.prompt},
                 {"role": "user", "content": text}]
-    parts = []
     try:
-        async for delta in _stream_with_fallback(messages):
-            parts.append(delta)
-            await emit("reply", delta=delta)
+        deltas = _stream_with_fallback(messages)
+        if speak_aloud:
+            reply = await speak_reply(deltas)
+        else:
+            reply = "".join([d async for d in deltas])
     except Exception:
         await set_state("error")
         return ""
     await set_state("idle")
-    return "".join(parts)
+    return reply
 
 
-async def text_loop():
+async def text_loop(speak_aloud=True):
     print("flames --text ready. Type a message, Ctrl-D to quit.", flush=True)
     loop = asyncio.get_running_loop()
     while True:
@@ -97,7 +126,7 @@ async def text_loop():
         line = line.strip()
         if not line:
             continue
-        reply = await respond(line)
+        reply = await respond(line, speak_aloud=speak_aloud)
         print(f"\nflames> {reply}\n", flush=True)
 
 
@@ -105,9 +134,11 @@ def main():
     ap = argparse.ArgumentParser(prog="flames")
     ap.add_argument("--text", action="store_true",
                     help="read stdin instead of the microphone")
+    ap.add_argument("--silent", action="store_true",
+                    help="skip TTS (fast iteration on the LLM path)")
     args = ap.parse_args()
     if args.text:
-        asyncio.run(text_loop())
+        asyncio.run(text_loop(speak_aloud=not args.silent))
     else:
         print("voice mode arrives in Task 12; use --text for now")
 

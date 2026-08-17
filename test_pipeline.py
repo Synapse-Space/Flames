@@ -203,7 +203,7 @@ def test_respond_returns_text_and_emits_route():
     import asyncio, main
     events = []
     main.emit = lambda type_, **kw: events.append((type_, kw)) or _noop()
-    reply = asyncio.run(main.respond("Say the single word: ready"))
+    reply = asyncio.run(main.respond("Say the single word: ready", speak_aloud=False))
     assert reply.strip(), "respond() produced no text"
     assert any(t == "route" for t, _ in events), "no route event emitted"
 
@@ -217,10 +217,10 @@ def _noop():
 def test_respond_handles_private_command_without_llm():
     import asyncio, main
     main.emit = lambda type_, **kw: _noop()
-    reply = asyncio.run(main.respond("go private"))
+    reply = asyncio.run(main.respond("go private", speak_aloud=False))
     assert "private" in reply.lower()
     assert main.ROUTER.private is True
-    asyncio.run(main.respond("go public"))
+    asyncio.run(main.respond("go public", speak_aloud=False))
     assert main.ROUTER.private is False
 
 
@@ -304,6 +304,49 @@ def test_rms_handles_odd_length_and_empty_buffers():
     assert audio.rms_s16le(b"") == 0.0
     assert audio.rms_s16le(b"\x01") == 0.0          # half a sample
     assert audio.rms_s16le(b"\x00\x00\x01") == 0.0  # trailing odd byte ignored
+
+
+def test_voice_path_resolves_to_an_existing_model():
+    import tts, config
+    p = tts.voice_path(config.load_config())
+    assert p.exists(), f"missing voice model at {p} (see Task 9 step 1)"
+
+
+def test_speak_reports_nonzero_levels():
+    """Integration: piper must produce audible PCM and metered levels."""
+    import asyncio, tts, config
+    levels = []
+
+    async def on_level(v):
+        levels.append(v)
+
+    asyncio.run(tts.speak("Flames online.", config.load_config(), on_level))
+    assert levels, "no level callbacks fired"
+    assert max(levels) > 0.01, f"synthesis produced silence: max={max(levels)}"
+
+
+def test_stop_speaking_is_safe_when_idle():
+    import tts
+    tts.stop_speaking()
+    tts.stop_speaking()  # idempotent; must not raise
+
+
+def test_espeak_fallback_produces_levels():
+    """If piper is missing at runtime, espeak-ng must still speak."""
+    import asyncio, tts, config
+    levels = []
+
+    async def on_level(v):
+        levels.append(v)
+
+    cfg = config.load_config()
+    saved = tts.PIPER_BIN
+    tts.PIPER_BIN = "definitely-not-a-real-binary"
+    try:
+        asyncio.run(tts.speak("Fallback check.", cfg, on_level))
+    finally:
+        tts.PIPER_BIN = saved
+    assert levels and max(levels) > 0.0, "espeak fallback produced nothing"
 
 
 def run():
