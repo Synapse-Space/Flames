@@ -412,6 +412,29 @@ def test_stt_round_trip_through_piper():
     assert "hello" in text, f"round trip failed: {text!r}"
 
 
+def test_listen_once_ignores_empty_transcript():
+    """Silence must never reach the LLM."""
+    import asyncio, main, audio, stt
+
+    called = []
+
+    async def fake_record(cfg, on_level):
+        return b"\x00" * (16000 * 2)
+
+    async def fake_respond(text, speak_aloud=True):
+        called.append(text)
+        return "should not happen"
+
+    saved = (audio.record, main.respond)
+    audio.record, main.respond = fake_record, fake_respond
+    try:
+        asyncio.run(main.listen_once())
+    finally:
+        audio.record, main.respond = saved
+    assert called == [], f"LLM was called with {called!r}"
+    assert main.STATE == "idle"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

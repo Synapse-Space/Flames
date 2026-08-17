@@ -5,8 +5,10 @@ import json
 import sys
 import time
 
+import audio
 import config
 import llm
+import stt
 import tts
 
 CFG = config.load_config()
@@ -130,6 +132,44 @@ async def text_loop(speak_aloud=True):
         print(f"\nflames> {reply}\n", flush=True)
 
 
+async def listen_once():
+    """One activation: record -> transcribe -> respond -> speak."""
+    tts.stop_speaking()
+    await set_state("listening")
+
+    async def on_level(v):
+        await emit("level", rms=v)
+
+    try:
+        pcm = await audio.record(CFG, on_level)
+    except Exception as exc:
+        await emit("error", message=f"no microphone: {exc}")
+        await set_state("error")
+        return
+
+    await set_state("thinking")
+    text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
+    await emit("transcript", text=text, final=True)
+    if not text:
+        await set_state("idle")   # shrug: never call the LLM on silence
+        return
+
+    await respond(text)
+
+
+async def voice_loop():
+    stt.warmup(CFG)
+    await tts.ensure_filler(CFG)
+    await set_state("idle")
+    print("flames voice mode. Press Enter to talk, Ctrl-C to quit.", flush=True)
+    loop = asyncio.get_running_loop()
+    while True:
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            return
+        await listen_once()
+
+
 def main():
     ap = argparse.ArgumentParser(prog="flames")
     ap.add_argument("--text", action="store_true",
@@ -140,7 +180,7 @@ def main():
     if args.text:
         asyncio.run(text_loop(speak_aloud=not args.silent))
     else:
-        print("voice mode arrives in Task 12; use --text for now")
+        asyncio.run(voice_loop())
 
 
 if __name__ == "__main__":
