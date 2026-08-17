@@ -390,6 +390,28 @@ def test_record_captures_from_the_microphone():
     assert len(pcm) > audio.CAPTURE_RATE, "captured under half a second of audio"
 
 
+def test_transcribe_rejects_silence_without_hallucinating():
+    import stt, config
+    silence = b"\x00" * (16000 * 2)  # 1s of digital silence
+    text = stt.transcribe(silence, config.load_config())
+    assert text == "", f"silence transcribed as {text!r}"
+
+
+def test_stt_round_trip_through_piper():
+    """Synthesize speech, resample to 16k, transcribe it back."""
+    import asyncio, subprocess, numpy as np, stt, tts, config
+    cfg = config.load_config()
+    raw = subprocess.run(
+        [tts.PIPER_BIN, "-m", str(tts.voice_path(cfg)), "--output-raw"],
+        input=b"hello world", capture_output=True, check=True).stdout
+    # piper emits 22050Hz; faster-whisper needs 16000Hz.
+    src = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    idx = np.linspace(0, len(src) - 1, int(len(src) * 16000 / 22050))
+    dst = np.interp(idx, np.arange(len(src)), src).astype("<i2").tobytes()
+    text = stt.transcribe(dst, cfg).lower()
+    assert "hello" in text, f"round trip failed: {text!r}"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
