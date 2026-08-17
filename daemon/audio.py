@@ -67,3 +67,75 @@ class Player:
             with contextlib.suppress(ProcessLookupError):
                 self._proc.kill()
         self._proc = None
+
+
+import queue
+
+BLOCK_MS = 100
+
+
+class SilenceDetector:
+    """Decides when the user has stopped speaking.
+
+    Ignores leading silence entirely (the user may take a moment to start),
+    then ends the recording after `silence_ms` of continuous quiet.
+    Hard-stops at `max_record_s` so a stuck gate cannot record forever.
+    """
+
+    def __init__(self, rms_threshold, silence_ms, max_record_s, block_ms=BLOCK_MS):
+        self._threshold = rms_threshold
+        self._silence_ms = silence_ms
+        self._max_ms = max_record_s * 1000
+        self._block_ms = block_ms
+        self._started = False
+        self._silent_ms = 0
+        self._elapsed_ms = 0
+
+    def update(self, level):
+        """Feed one block's level. Returns True when recording should stop."""
+        self._elapsed_ms += self._block_ms
+        if level > self._threshold:
+            self._started = True
+            self._silent_ms = 0
+        elif self._started:
+            self._silent_ms += self._block_ms
+        if self._elapsed_ms >= self._max_ms:
+            return True
+        return self._started and self._silent_ms >= self._silence_ms
+
+
+def _record_blocking(cfg, on_level_threadsafe):
+    import sounddevice as sd
+
+    blocksize = int(CAPTURE_RATE * BLOCK_MS / 1000)
+    q = queue.Queue()
+    detector = SilenceDetector(cfg.audio.rms_threshold, cfg.audio.silence_ms,
+                              cfg.audio.max_record_s)
+    frames = []
+
+    def callback(indata, frames_count, time_info, status):
+        q.put(bytes(indata))
+
+    with sd.RawInputStream(samplerate=CAPTURE_RATE, channels=1, dtype="int16",
+                           blocksize=blocksize, callback=callback):
+        while True:
+            try:
+                block = q.get(timeout=1.0)
+            except queue.Empty:
+                continue
+            frames.append(block)
+            level = rms_s16le(block, cfg.tts.level_gain)
+            on_level_threadsafe(level)
+            if detector.update(level):
+                break
+    return b"".join(frames)
+
+
+async def record(cfg, on_level):
+    """Capture until the user stops speaking. Returns 16kHz mono int16 PCM."""
+    loop = asyncio.get_running_loop()
+
+    def on_level_threadsafe(level):
+        asyncio.run_coroutine_threadsafe(on_level(level), loop)
+
+    return await asyncio.to_thread(_record_blocking, cfg, on_level_threadsafe)

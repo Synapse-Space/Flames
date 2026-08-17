@@ -349,6 +349,47 @@ def test_espeak_fallback_produces_levels():
     assert levels and max(levels) > 0.0, "espeak fallback produced nothing"
 
 
+def test_silence_detector_stops_after_trailing_silence():
+    """Pure logic check on the detector, no microphone involved."""
+    import audio
+    d = audio.SilenceDetector(rms_threshold=0.02, silence_ms=300,
+                              max_record_s=30, block_ms=100)
+    assert d.update(0.001) is False   # leading silence: not started, keep waiting
+    assert d.update(0.001) is False
+    assert d.update(0.5) is False     # speech begins
+    assert d.update(0.5) is False
+    assert d.update(0.001) is False   # 100ms of silence
+    assert d.update(0.001) is False   # 200ms
+    assert d.update(0.001) is True    # 300ms -> done
+
+
+def test_silence_detector_resets_on_resumed_speech():
+    import audio
+    d = audio.SilenceDetector(rms_threshold=0.02, silence_ms=200,
+                              max_record_s=30, block_ms=100)
+    d.update(0.5)
+    d.update(0.001)
+    d.update(0.5)                     # pause was a breath, not the end
+    assert d.update(0.001) is False
+    assert d.update(0.001) is True
+
+
+def test_silence_detector_honours_max_duration():
+    import audio
+    d = audio.SilenceDetector(rms_threshold=0.02, silence_ms=10_000,
+                              max_record_s=1, block_ms=100)
+    results = [d.update(0.5) for _ in range(10)]
+    assert results[-1] is True, "must stop at max_record_s even while speaking"
+
+
+def test_record_captures_from_the_microphone():
+    """Integration: speak or make noise for ~2s when this runs."""
+    import asyncio, audio, config
+    print("\n  >> make some noise for 2 seconds...")
+    pcm = asyncio.run(audio.record(config.load_config(), lambda v: _noop()))
+    assert len(pcm) > audio.CAPTURE_RATE, "captured under half a second of audio"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
