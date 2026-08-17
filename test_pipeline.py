@@ -224,6 +224,63 @@ def test_respond_handles_private_command_without_llm():
     assert main.ROUTER.private is False
 
 
+def test_chunker_splits_on_sentence_end():
+    import tts
+    c = tts.Chunker(min_chars=0)
+    out = list(c.feed("One. Two! Three? "))
+    assert out == ["One.", "Two!", "Three?"], out
+
+
+def test_chunker_does_not_split_abbreviations():
+    import tts
+    c = tts.Chunker(min_chars=0)
+    out = list(c.feed("Dr. Smith went home. Next."))
+    assert out == ["Dr. Smith went home."], out
+    assert c.flush() == "Next."
+
+
+def test_chunker_does_not_split_decimals():
+    import tts
+    c = tts.Chunker(min_chars=0)
+    assert list(c.feed("3.14 is pi.")) == []
+    assert c.flush() == "3.14 is pi."
+
+
+def test_chunker_does_not_split_ellipsis():
+    import tts
+    c = tts.Chunker(min_chars=0)
+    out = list(c.feed("Wait... let me think. Done."))
+    assert out == ["Wait... let me think."], out
+
+
+def test_chunker_respects_min_chars():
+    import tts
+    c = tts.Chunker(min_chars=25)
+    # "Hi." is far too short to speak on its own; it must accumulate.
+    assert list(c.feed("Hi. ")) == []
+    out = list(c.feed("That is a long enough sentence now. "))
+    assert out == ["Hi. That is a long enough sentence now."], out
+
+
+def test_chunker_handles_token_by_token_feeding():
+    """Deltas arrive one token at a time, sometimes splitting mid-sentence."""
+    import tts
+    c = tts.Chunker(min_chars=0)
+    got = []
+    for tok in ["The", " cat", " sat", ".", " The", " end", "."]:
+        got.extend(c.feed(tok))
+    got.append(c.flush())
+    assert got == ["The cat sat.", "The end."], got
+
+
+def test_chunker_flush_is_idempotent_and_empties():
+    import tts
+    c = tts.Chunker(min_chars=0)
+    list(c.feed("Leftover"))
+    assert c.flush() == "Leftover"
+    assert c.flush() == ""
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
