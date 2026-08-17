@@ -281,6 +281,31 @@ def test_chunker_flush_is_idempotent_and_empties():
     assert c.flush() == ""
 
 
+def test_rms_of_silence_is_zero():
+    import audio
+    assert audio.rms_s16le(b"\x00" * 1024) == 0.0
+
+
+def test_rms_of_full_scale_is_clamped_to_one():
+    import audio, struct
+    loud = struct.pack("<512h", *([32767, -32767] * 256))
+    assert audio.rms_s16le(loud) == 1.0
+
+
+def test_rms_is_monotonic_in_amplitude():
+    import audio, struct
+    quiet = struct.pack("<512h", *([1000, -1000] * 256))
+    louder = struct.pack("<512h", *([4000, -4000] * 256))
+    assert 0.0 < audio.rms_s16le(quiet) < audio.rms_s16le(louder) <= 1.0
+
+
+def test_rms_handles_odd_length_and_empty_buffers():
+    import audio
+    assert audio.rms_s16le(b"") == 0.0
+    assert audio.rms_s16le(b"\x01") == 0.0          # half a sample
+    assert audio.rms_s16le(b"\x00\x00\x01") == 0.0  # trailing odd byte ignored
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
