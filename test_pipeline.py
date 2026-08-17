@@ -28,6 +28,41 @@ def test_state_roundtrip():
     assert config.load_state()["private_mode"] is True
 
 
+def test_sse_delta_extracts_content():
+    import llm
+    line = 'data: {"choices":[{"delta":{"content":"Hello"}}]}'
+    assert llm.sse_delta(line) == "Hello"
+
+
+def test_sse_delta_recognises_done():
+    import llm
+    assert llm.sse_delta("data: [DONE]") is llm.DONE
+    assert llm.sse_delta("data:[DONE]") is llm.DONE
+
+
+def test_sse_delta_ignores_noise():
+    import llm
+    assert llm.sse_delta("") is None                      # keepalive blank
+    assert llm.sse_delta("   ") is None
+    assert llm.sse_delta(": ping") is None                # comment
+    assert llm.sse_delta("event: message") is None        # non-data field
+    assert llm.sse_delta("data: not json") is None        # malformed
+    assert llm.sse_delta('data: {"choices":[]}') is None  # empty choices
+    assert llm.sse_delta('data: {}') is None
+
+
+def test_sse_delta_ignores_role_only_and_empty_deltas():
+    import llm
+    assert llm.sse_delta('data: {"choices":[{"delta":{"role":"assistant"}}]}') is None
+    assert llm.sse_delta('data: {"choices":[{"delta":{"content":""}}]}') is None
+
+
+def test_sse_delta_preserves_whitespace_content():
+    import llm
+    # A delta that is a single space is real content, not noise.
+    assert llm.sse_delta('data: {"choices":[{"delta":{"content":" "}}]}') == " "
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
