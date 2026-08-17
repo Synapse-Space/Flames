@@ -1,13 +1,21 @@
 """Flames daemon: state machine, event emission, pipeline orchestration."""
+import argparse
 import asyncio
 import json
+import sys
+import time
 
+import config
+import llm
+
+CFG = config.load_config()
+ROUTER = llm.Router(CFG)
 STATE = "idle"
 _CLIENTS = set()
 
 
 async def emit(type_, **kw):
-    """Broadcast one event. Task 13 replaces the print with a WS fan-out."""
+    """Broadcast one event. Task 13 attaches real WebSocket clients."""
     payload = json.dumps({"type": type_, **kw})
     if not _CLIENTS:
         print(f"[event] {payload}", flush=True)
@@ -25,5 +33,84 @@ async def set_state(value):
         await emit("state", value=value)
 
 
+async def _stream_with_fallback(messages):
+    """Yield reply deltas, falling back from cloud to local on any failure.
+
+    Emits exactly one `route` event naming the path that actually produced text.
+    """
+    choice = ROUTER.choose(time.monotonic())
+    if choice == "cloud":
+        try:
+            agen = ROUTER.client("cloud").stream(messages)
+            guarded = llm.guard_first_token(
+                agen, CFG.cloud.first_token_timeout_s)
+            first = await guarded.__anext__()
+            await emit("route", via="cloud")
+            yield first
+            async for delta in guarded:
+                yield delta
+            return
+        except (asyncio.TimeoutError, StopAsyncIteration, Exception) as exc:
+            ROUTER.trip(time.monotonic())
+            await emit("error", message=f"cloud unavailable: {type(exc).__name__}")
+    await emit("route", via="local")
+    try:
+        async for delta in ROUTER.client("local").stream(messages):
+            yield delta
+    except Exception as exc:
+        await emit("error", message="backend's not running")
+        raise
+
+
+async def respond(text):
+    """Full text->text path. Returns the complete reply."""
+    cmd = llm.private_command(text)
+    if cmd is not None:
+        ROUTER.set_private(cmd)
+        reply = ("Private mode on. Staying local."
+                 if cmd else "Private mode off. Using the cloud again.")
+        await emit("reply", delta=reply)
+        return reply
+
+    await set_state("thinking")
+    messages = [{"role": "system", "content": CFG.system.prompt},
+                {"role": "user", "content": text}]
+    parts = []
+    try:
+        async for delta in _stream_with_fallback(messages):
+            parts.append(delta)
+            await emit("reply", delta=delta)
+    except Exception:
+        await set_state("error")
+        return ""
+    await set_state("idle")
+    return "".join(parts)
+
+
+async def text_loop():
+    print("flames --text ready. Type a message, Ctrl-D to quit.", flush=True)
+    loop = asyncio.get_running_loop()
+    while True:
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            return
+        line = line.strip()
+        if not line:
+            continue
+        reply = await respond(line)
+        print(f"\nflames> {reply}\n", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="flames")
+    ap.add_argument("--text", action="store_true",
+                    help="read stdin instead of the microphone")
+    args = ap.parse_args()
+    if args.text:
+        asyncio.run(text_loop())
+    else:
+        print("voice mode arrives in Task 12; use --text for now")
+
+
 if __name__ == "__main__":
-    asyncio.run(emit("state", value="idle"))
+    main()

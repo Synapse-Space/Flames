@@ -198,6 +198,32 @@ def test_private_command_detection():
     assert llm.private_command("explain public key crypto") is None
 
 
+def test_respond_returns_text_and_emits_route():
+    """Integration: exercises routing, streaming, and the reply accumulator."""
+    import asyncio, main
+    events = []
+    main.emit = lambda type_, **kw: events.append((type_, kw)) or _noop()
+    reply = asyncio.run(main.respond("Say the single word: ready"))
+    assert reply.strip(), "respond() produced no text"
+    assert any(t == "route" for t, _ in events), "no route event emitted"
+
+
+def _noop():
+    async def _n():
+        return None
+    return _n()
+
+
+def test_respond_handles_private_command_without_llm():
+    import asyncio, main
+    main.emit = lambda type_, **kw: _noop()
+    reply = asyncio.run(main.respond("go private"))
+    assert "private" in reply.lower()
+    assert main.ROUTER.private is True
+    asyncio.run(main.respond("go public"))
+    assert main.ROUTER.private is False
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
