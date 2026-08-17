@@ -1,0 +1,48 @@
+"""Flames test suite. Plain asserts, no framework. Run: python test_pipeline.py"""
+import sys, traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent / "daemon"))
+
+
+def test_config_loads_with_dotted_access():
+    import config
+    cfg = config.load_config()
+    assert cfg.cloud.base_url == "https://maxai.knowmax.in/llm"
+    assert cfg.local.model == "qwen2.5:1.5b"
+    assert cfg.audio.silence_ms == 700
+    assert isinstance(cfg.tts.min_chunk_chars, int)
+
+
+def test_config_holds_no_secret():
+    import config
+    cfg = config.load_config()
+    assert cfg.cloud.api_key_env == "FLAMES_CLOUD_KEY"
+    assert not hasattr(cfg.cloud, "api_key"), "config.toml must never hold a key"
+
+
+def test_state_roundtrip():
+    import config
+    config.save_state({"x": 42, "y": 7, "private_mode": True})
+    assert config.load_state()["x"] == 42
+    assert config.load_state()["private_mode"] is True
+
+
+def run():
+    tests = [(n, f) for n, f in sorted(globals().items())
+             if n.startswith("test_") and callable(f)]
+    failed = []
+    for name, fn in tests:
+        try:
+            fn()
+            print(f"  ok   {name}")
+        except Exception:
+            failed.append(name)
+            print(f"  FAIL {name}")
+            traceback.print_exc()
+    print(f"\n{len(tests) - len(failed)}/{len(tests)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())

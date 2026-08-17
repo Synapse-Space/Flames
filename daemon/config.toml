@@ -1,0 +1,33 @@
+[cloud]
+base_url = "https://maxai.knowmax.in/llm"
+api_key_env = "FLAMES_CLOUD_KEY"   # name of the env var, never the key itself
+model = ""                          # fill from GET /llm/models in Task 3
+first_token_timeout_s = 2.5
+circuit_open_s = 60
+
+[local]
+ollama_url = "http://localhost:11434"
+model = "qwen2.5:1.5b"
+
+[stt]
+model = "base.en"
+compute_type = "int8"
+
+[tts]
+voice = "en_US-amy-medium"
+speed = 1.0
+min_chunk_chars = 25
+level_gain = 4.0
+
+[audio]
+silence_ms = 700
+rms_threshold = 0.015
+max_record_s = 30
+
+[ui]
+ws_port = 8765
+hotkey = "<cmd>+<space>"
+private_mode = false
+
+[system]
+prompt = "You are Flames, a terse desktop assistant. Answer in at most three short sentences. You are spoken aloud, so never use markdown, lists, or code blocks."
