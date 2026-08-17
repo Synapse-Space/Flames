@@ -104,7 +104,7 @@ class SilenceDetector:
         return self._started and self._silent_ms >= self._silence_ms
 
 
-def _record_blocking(cfg, on_level_threadsafe):
+def _record_blocking(cfg, on_level_threadsafe, cancel_event):
     import sounddevice as sd
 
     blocksize = int(CAPTURE_RATE * BLOCK_MS / 1000)
@@ -119,8 +119,14 @@ def _record_blocking(cfg, on_level_threadsafe):
     with sd.RawInputStream(samplerate=CAPTURE_RATE, channels=1, dtype="int16",
                            blocksize=blocksize, callback=callback):
         while True:
+            # asyncio task.cancel() cannot preempt a running OS thread, so
+            # cancellation is a plain threading.Event checked every block
+            # (~100ms) instead — otherwise a "cancel" hotkey press while
+            # listening would keep recording silently in the background.
+            if cancel_event is not None and cancel_event.is_set():
+                break
             try:
-                block = q.get(timeout=1.0)
+                block = q.get(timeout=0.1)
             except queue.Empty:
                 continue
             frames.append(block)
@@ -131,11 +137,12 @@ def _record_blocking(cfg, on_level_threadsafe):
     return b"".join(frames)
 
 
-async def record(cfg, on_level):
+async def record(cfg, on_level, cancel_event=None):
     """Capture until the user stops speaking. Returns 16kHz mono int16 PCM."""
     loop = asyncio.get_running_loop()
 
     def on_level_threadsafe(level):
         asyncio.run_coroutine_threadsafe(on_level(level), loop)
 
-    return await asyncio.to_thread(_record_blocking, cfg, on_level_threadsafe)
+    return await asyncio.to_thread(
+        _record_blocking, cfg, on_level_threadsafe, cancel_event)

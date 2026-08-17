@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import sys
+import threading
 import time
 
 import audio
@@ -133,20 +134,27 @@ async def text_loop(speak_aloud=True):
         print(f"\nflames> {reply}\n", flush=True)
 
 
+_RECORD_CANCEL = None
+
+
 async def listen_once():
     """One activation: record -> transcribe -> respond -> speak."""
+    global _RECORD_CANCEL
     tts.stop_speaking()
     await set_state("listening")
 
     async def on_level(v):
         await emit("level", rms=v)
 
+    _RECORD_CANCEL = threading.Event()
     try:
-        pcm = await audio.record(CFG, on_level)
+        pcm = await audio.record(CFG, on_level, cancel_event=_RECORD_CANCEL)
     except Exception as exc:
         await emit("error", message=f"no microphone: {exc}")
         await set_state("error")
         return
+    if _RECORD_CANCEL.is_set():
+        return  # cancelled mid-recording; caller already set state
 
     await set_state("thinking")
     text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
@@ -185,6 +193,8 @@ async def handle_client_message(msg):
         return
     if kind == "cancel":
         tts.stop_speaking()
+        if _RECORD_CANCEL is not None:
+            _RECORD_CANCEL.set()
         if _ACTIVE_TASK is not None and not _ACTIVE_TASK.done():
             _ACTIVE_TASK.cancel()
         await set_state("idle")
@@ -213,10 +223,53 @@ async def serve():
     """Run the WS server alongside the voice loop until interrupted."""
     stt.warmup(CFG)
     await tts.ensure_filler(CFG)
+    start_hotkey(asyncio.get_running_loop())
     async with websockets.serve(ws_handler, "127.0.0.1", CFG.ui.ws_port):
         print(f"flames listening on ws://127.0.0.1:{CFG.ui.ws_port}", flush=True)
         await set_state("idle")
         await asyncio.Future()   # run forever
+
+
+async def on_hotkey():
+    """One key, four meanings, decided by the current state.
+
+    idle              -> start listening
+    listening         -> cancel
+    thinking/speaking -> barge in: stop and reopen the mic
+    error             -> retry by listening again
+    """
+    global _ACTIVE_TASK
+    if STATE == "listening":
+        await handle_client_message({"type": "cancel"})
+        return
+    if STATE in ("thinking", "speaking"):
+        tts.stop_speaking()
+        if _ACTIVE_TASK is not None and not _ACTIVE_TASK.done():
+            _ACTIVE_TASK.cancel()
+        _ACTIVE_TASK = asyncio.ensure_future(listen_once())
+        await asyncio.sleep(0)  # let the task actually start
+        return
+    _ACTIVE_TASK = asyncio.ensure_future(listen_once())
+    await asyncio.sleep(0)
+
+
+# ponytail: pynput grabs the key on X11 with no desktop configuration. If it
+# collides with another app's binding, bind a GNOME custom shortcut to a tiny
+# CLI that sends {"type":"activate"} over the WebSocket instead.
+def start_hotkey(loop):
+    try:
+        from pynput import keyboard
+    except Exception as exc:
+        print(f"hotkey unavailable ({exc}); use the overlay or --text", flush=True)
+        return
+
+    def fire():
+        asyncio.run_coroutine_threadsafe(on_hotkey(), loop)
+
+    listener = keyboard.GlobalHotKeys({CFG.ui.hotkey: fire})
+    listener.daemon = True
+    listener.start()
+    print(f"hotkey {CFG.ui.hotkey} armed", flush=True)
 
 
 def main():

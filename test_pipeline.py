@@ -390,6 +390,21 @@ def test_record_captures_from_the_microphone():
     assert len(pcm) > audio.CAPTURE_RATE, "captured under half a second of audio"
 
 
+def test_record_stops_promptly_when_cancelled():
+    """Regression: task.cancel() cannot preempt the blocking mic thread.
+
+    A pre-set threading.Event must stop it within ~1 block (~100ms), not
+    wait for silence detection or the 30s max_record_s cap."""
+    import asyncio, threading, time, audio, config
+    ev = threading.Event()
+    ev.set()  # already cancelled before recording even starts
+    t0 = time.monotonic()
+    pcm = asyncio.run(audio.record(config.load_config(), lambda v: _noop(),
+                                   cancel_event=ev))
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.0, f"cancel took {elapsed:.1f}s, expected well under 2s"
+
+
 def test_transcribe_rejects_silence_without_hallucinating():
     import stt, config
     silence = b"\x00" * (16000 * 2)  # 1s of digital silence
@@ -418,7 +433,7 @@ def test_listen_once_ignores_empty_transcript():
 
     called = []
 
-    async def fake_record(cfg, on_level):
+    async def fake_record(cfg, on_level, cancel_event=None):
         return b"\x00" * (16000 * 2)
 
     async def fake_respond(text, speak_aloud=True):
@@ -460,6 +475,50 @@ def test_cancel_stops_speech_and_returns_to_idle():
     asyncio.run(main.set_state("speaking"))
     asyncio.run(main.handle_client_message({"type": "cancel"}))
     assert main.STATE == "idle"
+
+
+def test_hotkey_from_idle_starts_listening():
+    import asyncio, main
+    calls = []
+    saved = main.listen_once
+
+    async def fake_listen():
+        calls.append("listen")
+
+    main.listen_once = fake_listen
+    try:
+        asyncio.run(main.set_state("idle"))
+        asyncio.run(main.on_hotkey())
+        asyncio.run(asyncio.sleep(0))       # let the task start
+    finally:
+        main.listen_once = saved
+    assert calls == ["listen"], calls
+
+
+def test_hotkey_while_listening_cancels():
+    import asyncio, main
+    asyncio.run(main.set_state("listening"))
+    asyncio.run(main.on_hotkey())
+    assert main.STATE == "idle"
+
+
+def test_hotkey_while_speaking_barges_in():
+    """Barge-in: stop the audio and immediately reopen the microphone."""
+    import asyncio, main
+    calls = []
+    saved = main.listen_once
+
+    async def fake_listen():
+        calls.append("listen")
+
+    main.listen_once = fake_listen
+    try:
+        asyncio.run(main.set_state("speaking"))
+        asyncio.run(main.on_hotkey())
+        asyncio.run(asyncio.sleep(0))
+    finally:
+        main.listen_once = saved
+    assert calls == ["listen"], "barge-in must reopen the mic, not just stop audio"
 
 
 def run():
