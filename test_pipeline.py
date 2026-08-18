@@ -707,6 +707,125 @@ def test_is_affirmative():
         assert not actions.is_affirmative(phrase), phrase
 
 
+def test_execute_open_launches_the_configured_command():
+    """Integration: actually launches a real process (gnome-calculator, per
+    Task 3's config.toml), then confirms it started and is reachable via
+    wmctrl. Skipped gracefully if wmctrl still isn't installed."""
+    import asyncio, subprocess, time, actions, config
+    cfg = config.load_config()
+    try:
+        subprocess.run(["wmctrl", "-l"], capture_output=True, check=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        print("  (skipping: wmctrl not installed)")
+        return
+    asyncio.run(actions.execute(actions.Action(kind="open", target="calculator"), cfg))
+    time.sleep(1.5)
+    windows = actions.run_wmctrl_list()
+    assert any("calc" in t.lower() for _, t in windows), \
+        f"calculator window not found among: {windows}"
+    # cleanup
+    for wid, title in windows:
+        if "calc" in title.lower():
+            actions.run_wmctrl_close(wid)
+
+
+def test_execute_lock_calls_loginctl():
+    """Does not actually lock the session (that's Task 6's manual pass) —
+    just proves the wrapper shells out correctly by faking subprocess.run."""
+    import asyncio, actions
+    calls = []
+    saved = actions.subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        class R:
+            returncode = 0
+        return R()
+
+    actions.subprocess.run = fake_run
+    try:
+        asyncio.run(actions.execute(actions.Action(kind="lock"), None))
+    finally:
+        actions.subprocess.run = saved
+    assert calls == [["loginctl", "lock-session"]]
+
+
+def test_handle_open_executes_immediately_no_confirmation():
+    import asyncio, actions, config
+    cfg = config.load_config()
+    saved = actions.run_open
+
+    async def fake_run_open(command):
+        pass
+
+    actions.run_open = fake_run_open
+    try:
+        message, pending = asyncio.run(
+            actions.handle(actions.Action(kind="open", target="firefox"), cfg))
+    finally:
+        actions.run_open = saved
+    assert pending is None
+    assert "firefox" in message.lower()
+
+
+def test_handle_close_defers_when_confirmation_needed():
+    import asyncio, actions, config
+    cfg = config.load_config()
+    saved = actions.run_wmctrl_list
+    actions.run_wmctrl_list = lambda: [("0x1", "Mozilla Firefox")]
+    try:
+        message, pending = asyncio.run(
+            actions.handle(actions.Action(kind="close", target="firefox"), cfg))
+    finally:
+        actions.run_wmctrl_list = saved
+    assert pending is not None
+    assert pending.kind == "close"
+    assert pending.window_ids == ["0x1"]
+    assert "firefox" in message.lower()
+
+
+def test_handle_close_executes_directly_for_reliable_app_with_no_marker():
+    import asyncio, actions, config
+    cfg = config.load_config()
+    saved_list, saved_close = actions.run_wmctrl_list, actions.run_wmctrl_close
+    closed = []
+    actions.run_wmctrl_list = lambda: [("0x1", "notes.txt - gedit")]
+    actions.run_wmctrl_close = lambda wid: closed.append(wid)
+    try:
+        message, pending = asyncio.run(
+            actions.handle(actions.Action(kind="close", target="gedit"), cfg))
+    finally:
+        actions.run_wmctrl_list = saved_list
+        actions.run_wmctrl_close = saved_close
+    assert pending is None
+    assert closed == ["0x1"]
+
+
+def test_handle_lock_executes_immediately():
+    import asyncio, actions
+    saved = actions.run_lock
+    called = []
+    actions.run_lock = lambda: called.append(True)
+    try:
+        message, pending = asyncio.run(actions.handle(actions.Action(kind="lock"), None))
+    finally:
+        actions.run_lock = saved
+    assert pending is None
+    assert called == [True]
+    assert "lock" in message.lower()
+
+
+def test_handle_propagates_action_error_for_unknown_open_target():
+    import asyncio, actions, config
+    cfg = config.load_config()
+    try:
+        asyncio.run(actions.handle(
+            actions.Action(kind="open", target="not-configured-app"), cfg))
+    except actions.ActionError:
+        return
+    assert False, "expected ActionError to propagate"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

@@ -113,3 +113,72 @@ _YES_RE = re.compile(
 
 def is_affirmative(text):
     return bool(_YES_RE.match(text))
+
+
+import asyncio
+import shlex
+
+
+async def run_open(command):
+    try:
+        await asyncio.create_subprocess_exec(*shlex.split(command))
+    except FileNotFoundError:
+        raise ActionError(f"couldn't start {command}")
+
+
+def run_wmctrl_close(window_id):
+    try:
+        subprocess.run(["wmctrl", "-i", "-c", window_id], check=True)
+    except FileNotFoundError:
+        raise ActionError("I can't do that — wmctrl isn't installed")
+    except subprocess.CalledProcessError:
+        raise ActionError("couldn't close that window")
+
+
+def run_lock():
+    try:
+        subprocess.run(["loginctl", "lock-session"], check=True)
+    except FileNotFoundError:
+        raise ActionError("I can't do that — loginctl isn't installed")
+    except subprocess.CalledProcessError:
+        raise ActionError("couldn't lock the screen")
+
+
+async def execute(action, cfg):
+    """Perform an already-resolved (and, for close, already-approved) action."""
+    if action.kind == "open":
+        command = resolve_open(cfg, action.target)
+        await run_open(command)
+        return f"Opening {action.target}."
+    if action.kind == "close":
+        window_ids = action.window_ids
+        if window_ids is None:
+            window_ids = [wid for wid, _ in resolve_close(action.target)]
+        for wid in window_ids:
+            run_wmctrl_close(wid)
+        return f"Closed {action.target}."
+    if action.kind == "lock":
+        run_lock()
+        return "Locking the screen."
+    raise ActionError(f"unknown action {action.kind}")
+
+
+async def handle(action, cfg):
+    """Resolve and either execute immediately or request confirmation.
+
+    Returns (message_to_speak, pending_action). pending_action is not None
+    only when confirmation is needed — the caller stores it and re-enters
+    via execute() once the user confirms.
+    """
+    if action.kind == "close":
+        windows = resolve_close(action.target)
+        titles = [t for _, t in windows]
+        window_ids = [wid for wid, _ in windows]
+        if should_confirm_close(action.target, titles):
+            pending = Action(kind="close", target=action.target, window_ids=window_ids)
+            return f"{action.target} may have unsaved changes — close it anyway?", pending
+        resolved = Action(kind="close", target=action.target, window_ids=window_ids)
+        message = await execute(resolved, cfg)
+        return message, None
+    message = await execute(action, cfg)
+    return message, None
