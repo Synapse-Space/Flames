@@ -538,6 +538,44 @@ def test_hotkey_while_speaking_barges_in():
     assert calls == ["listen"], "barge-in must reopen the mic, not just stop audio"
 
 
+def test_parse_action_open():
+    import actions
+    a = actions.parse_action("open firefox")
+    assert a == actions.Action(kind="open", target="firefox")
+
+
+def test_parse_action_close():
+    import actions
+    a = actions.parse_action("close spotify")
+    assert a == actions.Action(kind="close", target="spotify")
+
+
+def test_parse_action_lock():
+    import actions
+    assert actions.parse_action("lock the screen") == actions.Action(kind="lock")
+    assert actions.parse_action("lock screen") == actions.Action(kind="lock")
+    assert actions.parse_action("lock") == actions.Action(kind="lock")
+
+
+def test_parse_action_is_case_insensitive():
+    import actions
+    assert actions.parse_action("OPEN Firefox") == actions.Action(kind="open", target="Firefox")
+
+
+def test_parse_action_rejects_sentences_that_merely_contain_the_words():
+    """Anchoring test: these must NOT be parsed as commands."""
+    import actions
+    assert actions.parse_action("tell me about open source software") is None
+    assert actions.parse_action("what's the plan for closing this deal") is None
+    assert actions.parse_action("i locked my keys in the car") is None
+
+
+def test_parse_action_returns_none_for_ordinary_chat():
+    import actions
+    assert actions.parse_action("what is a mutex") is None
+    assert actions.parse_action("") is None
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
