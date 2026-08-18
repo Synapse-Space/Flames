@@ -54,12 +54,14 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
 
 | Input | Effect |
 |---|---|
-| `Super+Space` (configurable via `[ui] hotkey`) | idle → listen; listening → cancel; speaking/thinking → barge in and listen |
+| `Ctrl+Alt+Space` (configurable via `[ui] hotkey`) | idle → listen; listening → cancel; speaking/thinking → barge in and listen |
 | Click the orb | same as the hotkey from idle |
 | `Esc` (overlay focused) | cancel |
 | Drag the orb | move it; position persists to `~/.config/flames/state.json` |
 | Say "go private" | pin all inference to the local model |
 | Say "go public" | allow the cloud again |
+| Say "open `<app>`" / "close `<app>`" | Launches or closes a configured app (see `[apps]` in `daemon/config.toml`) |
+| Say "lock the screen" | Locks your session |
 
 ## Avatar
 
@@ -76,7 +78,27 @@ to what's happening rather than looping.
 | speaking | green, amplitude follows the output audio |
 | error | red, flat — shown with a caption (e.g. "daemon offline") |
 
+## Desktop actions
+
+Three fixed commands, matched before the LLM ever sees the transcript — see
+`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md` for the full design.
+
+- **"open `<name>`"** — `<name>` must be a key in `daemon/config.toml`'s `[apps]` table.
+  Unlisted names are rejected, never guessed.
+- **"close `<name>`"** — sends `WM_DELETE_WINDOW` (like clicking the window's X), so the
+  app gets its own chance to prompt for unsaved changes. Flames asks its own "close it
+  anyway?" confirmation unless the app is known to mark its title when modified (currently
+  gedit, gimp, libreoffice, code) *and* its title carries no such marker right now.
+- **"lock the screen"** — `loginctl lock-session`.
+- Confirmation is single-turn: anything other than a clear yes ("yes", "yeah", "do it",
+  "confirm", "go ahead") cancels the pending action rather than waiting indefinitely.
+
+Requires `wmctrl` (`sudo apt-get install -y wmctrl`) for the close action; open and lock work
+without it.
+
 ## Not in v1
 
-Wake word, conversation memory, tool calling, daily briefings, Wayland. See the design doc at
-`docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md`.
+Wake word, conversation memory, LLM tool-calling, daily briefings, Wayland, and any desktop
+action beyond open/close/lock (shutdown, restart, sleep, arbitrary files/URLs). See the design
+docs at `docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md` and
+`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md`.
