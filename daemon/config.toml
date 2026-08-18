@@ -38,3 +38,9 @@ private_mode = false
 
 [system]
 prompt = "You are Flames, a terse desktop assistant. Answer in at most three short sentences. You are spoken aloud, so never use markdown, lists, or code blocks."
+
+[apps]
+firefox = "firefox"
+terminal = "gnome-terminal"
+text-editor = "gnome-text-editor"
+calculator = "gnome-calculator"

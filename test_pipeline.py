@@ -612,6 +612,101 @@ def test_should_confirm_close_checks_every_matched_window():
         "code", ["main.py - Code", "*unsaved.py - Code"]) is True
 
 
+def test_parse_wmctrl_output():
+    import actions
+    raw = (
+        "0x02a00007  0 myhost Mozilla Firefox\n"
+        "0x04c00003 -1 myhost bash — 80x24\n"
+        "0x05000001  0 myhost *notes.txt - gedit\n"
+    )
+    windows = actions.parse_wmctrl_output(raw)
+    assert windows == [
+        ("0x02a00007", "Mozilla Firefox"),
+        ("0x04c00003", "bash — 80x24"),
+        ("0x05000001", "*notes.txt - gedit"),
+    ]
+
+
+def test_parse_wmctrl_output_skips_malformed_lines():
+    import actions
+    assert actions.parse_wmctrl_output("\n\ngarbage\n") == []
+
+
+def test_match_windows_is_case_insensitive_substring():
+    import actions
+    windows = [("0x1", "Mozilla Firefox"), ("0x2", "bash — 80x24")]
+    assert actions.match_windows("firefox", windows) == [("0x1", "Mozilla Firefox")]
+    assert actions.match_windows("FIREFOX", windows) == [("0x1", "Mozilla Firefox")]
+    assert actions.match_windows("nonexistent", windows) == []
+
+
+def test_resolve_open_known_app():
+    import actions, config
+    cfg = config.load_config()
+    assert actions.resolve_open(cfg, "firefox") == "firefox"
+    assert actions.resolve_open(cfg, "Firefox") == "firefox"
+
+
+def test_resolve_open_unknown_app_raises():
+    import actions, config
+    cfg = config.load_config()
+    try:
+        actions.resolve_open(cfg, "some-app-that-does-not-exist")
+    except actions.ActionError as e:
+        assert "some-app-that-does-not-exist" in str(e)
+        return
+    assert False, "expected ActionError"
+
+
+def test_resolve_close_uses_run_wmctrl_list():
+    """run_wmctrl_list is monkeypatched, matching the codebase's existing
+    pattern for faking module-level dependencies (see audio.record fakes)."""
+    import actions
+    saved = actions.run_wmctrl_list
+    actions.run_wmctrl_list = lambda: [
+        ("0x1", "Mozilla Firefox"), ("0x2", "bash — 80x24")]
+    try:
+        assert actions.resolve_close("firefox") == [("0x1", "Mozilla Firefox")]
+    finally:
+        actions.run_wmctrl_list = saved
+
+
+def test_resolve_close_raises_when_not_found():
+    import actions
+    saved = actions.run_wmctrl_list
+    actions.run_wmctrl_list = lambda: [("0x1", "Mozilla Firefox")]
+    try:
+        try:
+            actions.resolve_close("spotify")
+        except actions.ActionError as e:
+            assert "spotify" in str(e)
+            return
+        assert False, "expected ActionError"
+    finally:
+        actions.run_wmctrl_list = saved
+
+
+def test_resolve_close_returns_all_matches():
+    """Multiple windows for the same app all come back — close-all, not
+    guess-one."""
+    import actions
+    saved = actions.run_wmctrl_list
+    actions.run_wmctrl_list = lambda: [
+        ("0x1", "GitHub - Mozilla Firefox"), ("0x2", "Inbox - Mozilla Firefox")]
+    try:
+        assert len(actions.resolve_close("firefox")) == 2
+    finally:
+        actions.run_wmctrl_list = saved
+
+
+def test_is_affirmative():
+    import actions
+    for phrase in ["yes", "Yeah", "yep.", "sure", "do it", "confirm", "go ahead"]:
+        assert actions.is_affirmative(phrase), phrase
+    for phrase in ["no", "wait", "yes but actually no", "what time is it"]:
+        assert not actions.is_affirmative(phrase), phrase
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
