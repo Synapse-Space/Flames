@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 
+import actions
 import audio
 import config
 import llm
@@ -88,21 +89,50 @@ async def speak_reply(deltas):
     return "".join(parts)
 
 
+_PENDING_ACTION = None
+
+
+async def _speak_and_finish(reply, speak_aloud):
+    await emit("reply", delta=reply)
+    if speak_aloud:
+        await set_state("speaking")
+        await tts.speak(reply, CFG, lambda v: emit("level", rms=v))
+    await set_state("idle")
+    return reply
+
+
 async def respond(text, speak_aloud=True):
     """Full text->text (and optionally ->speech) path. Returns the reply."""
+    global _PENDING_ACTION
     tts.stop_speaking()
+
+    if _PENDING_ACTION is not None:
+        pending, _PENDING_ACTION = _PENDING_ACTION, None
+        if actions.is_affirmative(text):
+            try:
+                reply = await actions.execute(pending, CFG)
+            except actions.ActionError as exc:
+                reply = str(exc)
+        else:
+            reply = "Okay, cancelled."
+        return await _speak_and_finish(reply, speak_aloud)
 
     cmd = llm.private_command(text)
     if cmd is not None:
         ROUTER.set_private(cmd)
         reply = ("Private mode on. Staying local."
                  if cmd else "Private mode off. Using the cloud again.")
-        await emit("reply", delta=reply)
-        if speak_aloud:
-            await set_state("speaking")
-            await tts.speak(reply, CFG, lambda v: emit("level", rms=v))
-        await set_state("idle")
-        return reply
+        return await _speak_and_finish(reply, speak_aloud)
+
+    action = actions.parse_action(text)
+    if action is not None:
+        try:
+            reply, pending = await actions.handle(action, CFG)
+        except actions.ActionError as exc:
+            reply, pending = str(exc), None
+        if pending is not None:
+            _PENDING_ACTION = pending
+        return await _speak_and_finish(reply, speak_aloud)
 
     await set_state("thinking")
     messages = [{"role": "system", "content": CFG.system.prompt},

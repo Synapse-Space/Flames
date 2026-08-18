@@ -826,6 +826,70 @@ def test_handle_propagates_action_error_for_unknown_open_target():
     assert False, "expected ActionError to propagate"
 
 
+def test_respond_executes_lock_action_directly():
+    import asyncio, main, actions
+    main.emit = lambda type_, **kw: _noop()
+    called = []
+    saved = actions.run_lock
+    actions.run_lock = lambda: called.append(True)
+    try:
+        reply = asyncio.run(main.respond("lock the screen", speak_aloud=False))
+    finally:
+        actions.run_lock = saved
+    assert called == [True]
+    assert "lock" in reply.lower()
+    assert main._PENDING_ACTION is None
+
+
+def test_respond_defers_close_then_confirms_on_yes():
+    import asyncio, main, actions
+    main.emit = lambda type_, **kw: _noop()
+    saved_list, saved_close = actions.run_wmctrl_list, actions.run_wmctrl_close
+    closed = []
+    actions.run_wmctrl_list = lambda: [("0x1", "Mozilla Firefox")]
+    actions.run_wmctrl_close = lambda wid: closed.append(wid)
+    try:
+        first = asyncio.run(main.respond("close firefox", speak_aloud=False))
+        assert main._PENDING_ACTION is not None
+        assert "firefox" in first.lower()
+
+        second = asyncio.run(main.respond("yes", speak_aloud=False))
+        assert closed == ["0x1"]
+        assert main._PENDING_ACTION is None
+        assert "closed" in second.lower() or "firefox" in second.lower()
+    finally:
+        actions.run_wmctrl_list = saved_list
+        actions.run_wmctrl_close = saved_close
+
+
+def test_respond_cancels_pending_action_on_non_affirmative():
+    import asyncio, main, actions
+    main.emit = lambda type_, **kw: _noop()
+    saved_list, saved_close = actions.run_wmctrl_list, actions.run_wmctrl_close
+    closed = []
+    actions.run_wmctrl_list = lambda: [("0x1", "Mozilla Firefox")]
+    actions.run_wmctrl_close = lambda wid: closed.append(wid)
+    try:
+        asyncio.run(main.respond("close firefox", speak_aloud=False))
+        assert main._PENDING_ACTION is not None
+
+        reply = asyncio.run(main.respond("what time is it", speak_aloud=False))
+        assert closed == [], "must not close on a non-affirmative reply"
+        assert main._PENDING_ACTION is None
+        assert "cancel" in reply.lower()
+    finally:
+        actions.run_wmctrl_list = saved_list
+        actions.run_wmctrl_close = saved_close
+
+
+def test_respond_speaks_action_error_without_crashing():
+    import asyncio, main
+    main.emit = lambda type_, **kw: _noop()
+    reply = asyncio.run(main.respond("open not-a-configured-app", speak_aloud=False))
+    assert "don't have" in reply.lower() or "not-a-configured-app" in reply.lower()
+    assert main.STATE == "idle"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
