@@ -576,6 +576,42 @@ def test_parse_action_returns_none_for_ordinary_chat():
     assert actions.parse_action("") is None
 
 
+def test_looks_unsaved_detects_common_markers():
+    import actions
+    assert actions.looks_unsaved("*Untitled Document 1")
+    assert actions.looks_unsaved("script.py — VS Code •")
+    assert actions.looks_unsaved("report.odt (Modified) - LibreOffice")
+    assert actions.looks_unsaved("unsaved-notes.txt")
+
+
+def test_looks_unsaved_is_false_for_plain_titles():
+    import actions
+    assert not actions.looks_unsaved("Mozilla Firefox")
+    assert not actions.looks_unsaved("bash — 80x24")
+
+
+def test_should_confirm_close_when_marker_present_regardless_of_app():
+    import actions
+    assert actions.should_confirm_close("gedit", ["*notes.txt - gedit"]) is True
+
+
+def test_should_confirm_close_skips_for_known_reliable_app_with_no_marker():
+    import actions
+    assert actions.should_confirm_close("gedit", ["notes.txt - gedit"]) is False
+
+
+def test_should_confirm_close_defaults_to_confirm_for_unknown_app():
+    import actions
+    assert actions.should_confirm_close("firefox", ["Mozilla Firefox"]) is True
+
+
+def test_should_confirm_close_checks_every_matched_window():
+    """One window with a marker is enough to confirm, even if others look clean."""
+    import actions
+    assert actions.should_confirm_close(
+        "code", ["main.py - Code", "*unsaved.py - Code"]) is True
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

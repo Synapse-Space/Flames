@@ -36,3 +36,27 @@ def parse_action(text):
     if m:
         return Action(kind="close", target=m.group(1))
     return None
+
+
+RELIABLY_MARKS_TITLE = {"gedit", "gimp", "libreoffice", "code"}
+
+_UNSAVED_MARKERS = ("*", "•", "(modified)", "unsaved")
+
+
+def looks_unsaved(title):
+    lowered = title.lower()
+    return any(marker in lowered for marker in _UNSAVED_MARKERS)
+
+
+def should_confirm_close(target, titles):
+    """Three-way policy:
+    1. any matched window's title looks unsaved -> confirm
+    2. no marker, and target is known to mark titles reliably -> skip confirm
+    3. no marker, target unknown -> confirm (the heuristic is blind here,
+       so silence is not evidence of safety)
+    """
+    if any(looks_unsaved(t) for t in titles):
+        return True
+    if target.lower() in RELIABLY_MARKS_TITLE:
+        return False
+    return True
