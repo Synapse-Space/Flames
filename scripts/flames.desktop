@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flames
+Comment=Toggle the Flames voice assistant (daemon + overlay)
+Exec=/home/13843K/Desktop/mygitprojects/new/scripts/flames-toggle.sh
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;

@@ -50,6 +50,25 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
   node_modules/electron/dist/chrome-sandbox`, or launch with
   `./node_modules/.bin/electron . --no-sandbox` for local development.
 
+## Desktop launcher
+
+A click-to-toggle icon in GNOME's Activities overview / Dash, instead of two manual terminal
+commands each time.
+
+    cp scripts/flames.desktop ~/.local/share/applications/
+    update-desktop-database ~/.local/share/applications
+
+Then search "Flames" in Activities, or drag it onto the Dash to pin it. Click once to start
+the daemon and overlay together (backgrounded, logged to `~/.local/share/flames/*.log`); click
+again to stop both.
+
+If you use a real `FLAMES_CLOUD_KEY`, put it in `~/.config/flames/env` as a plain
+`export FLAMES_CLOUD_KEY='...'` line — the launcher sources that file if it exists, keeping
+the credential out of the `.desktop` file entirely.
+
+`scripts/flames.desktop` hardcodes this repo's absolute path — re-copy it if you move the
+project.
+
 ## Controls
 
 | Input | Effect |
