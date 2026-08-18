@@ -1,6 +1,6 @@
 [cloud]
-base_url = "https://maxai.knowmax.in/llm"
-api_key_env = "FLAMES_CLOUD_KEY"   # name of the env var, never the key itself
+api_key_env = "FLAMES_CLOUD_KEY"           # name of the env var, never the key itself
+base_url_env = "FLAMES_CLOUD_BASE_URL"     # name of the env var, never the URL itself
 model = ""                          # fill from GET /llm/models in Task 3
 first_token_timeout_s = 2.5
 circuit_open_s = 60

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent / "daemon"))
 def test_config_loads_with_dotted_access():
     import config
     cfg = config.load_config()
-    assert cfg.cloud.base_url == "https://maxai.knowmax.in/llm"
+    assert cfg.cloud.base_url_env == "FLAMES_CLOUD_BASE_URL"
     assert cfg.local.model == "qwen2.5:1.5b"
     assert cfg.audio.silence_ms == 1200
     assert isinstance(cfg.tts.min_chunk_chars, int)
@@ -19,6 +19,8 @@ def test_config_holds_no_secret():
     cfg = config.load_config()
     assert cfg.cloud.api_key_env == "FLAMES_CLOUD_KEY"
     assert not hasattr(cfg.cloud, "api_key"), "config.toml must never hold a key"
+    assert cfg.cloud.base_url_env == "FLAMES_CLOUD_BASE_URL"
+    assert not hasattr(cfg.cloud, "base_url"), "config.toml must never hold the raw URL"
 
 
 def test_state_roundtrip():
@@ -121,6 +123,22 @@ def test_cloud_client_requires_credential():
     finally:
         if saved is not None:
             os.environ[cfg.cloud.api_key_env] = saved
+
+
+def test_cloud_client_requires_base_url():
+    import os, llm, config
+    cfg = config.load_config()
+    os.environ.setdefault(cfg.cloud.api_key_env, "placeholder-for-this-test")
+    saved = os.environ.pop(cfg.cloud.base_url_env, None)
+    try:
+        try:
+            llm.CloudClient(cfg)
+        except llm.CloudAuthError:
+            return
+        assert False, "expected CloudAuthError when base_url env var is absent"
+    finally:
+        if saved is not None:
+            os.environ[cfg.cloud.base_url_env] = saved
 
 
 def test_local_client_matches_cloud_interface():

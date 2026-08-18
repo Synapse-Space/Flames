@@ -61,7 +61,12 @@ class CloudClient:
             raise CloudAuthError(
                 f"env var {cfg.cloud.api_key_env} is not set"
             )
-        self._url = cfg.cloud.base_url.rstrip("/") + "/chat/completions"
+        base_url = os.environ.get(cfg.cloud.base_url_env)
+        if not base_url:
+            raise CloudAuthError(
+                f"env var {cfg.cloud.base_url_env} is not set"
+            )
+        self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = cfg.cloud.model
         # If the endpoint turns out to use x-api-key instead of Bearer,
         # this becomes {"x-api-key": key}.

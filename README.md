@@ -16,7 +16,8 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
     pip install -r requirements.txt
     python -m piper.download_voices en_US-amy-medium --download-dir voices
     ollama pull qwen2.5:1.5b
-    export FLAMES_CLOUD_KEY='<your key>'
+    cp .env.example .env   # fill in FLAMES_CLOUD_KEY and FLAMES_CLOUD_BASE_URL
+    source .env
 
 ## Run
 
@@ -38,9 +39,10 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
   "go private" / "go public".
 - **Calibration:** `silence_ms`, `rms_threshold`, and `tts.level_gain` in `daemon/config.toml`
   depend on your microphone and room. Expect to tune them once.
-- **Cloud credential:** the router still works with no cloud key at all — it falls back to
-  the local model permanently. `FLAMES_CLOUD_KEY` and `[cloud] model` in `config.toml` are
-  only needed once you have real credentials for `maxai.knowmax.in`.
+- **Cloud credential:** the router still works with no cloud config at all — it falls back to
+  the local model permanently. `FLAMES_CLOUD_KEY` and `FLAMES_CLOUD_BASE_URL` (see
+  `.env.example`) are only needed once you have a real cloud endpoint; `config.toml` never
+  holds either value directly, only the *names* of the env vars that do.
 - Running `python test_pipeline.py` writes to your real `~/.config/flames/state.json`
   (position and private-mode persistence are exercised by the test suite). If you've been
   dragging the avatar around, re-check that file after a test run.
@@ -62,9 +64,9 @@ Then search "Flames" in Activities, or drag it onto the Dash to pin it. Click on
 the daemon and overlay together (backgrounded, logged to `~/.local/share/flames/*.log`); click
 again to stop both.
 
-If you use a real `FLAMES_CLOUD_KEY`, put it in `~/.config/flames/env` as a plain
-`export FLAMES_CLOUD_KEY='...'` line — the launcher sources that file if it exists, keeping
-the credential out of the `.desktop` file entirely.
+If you use a real cloud endpoint, put `export FLAMES_CLOUD_KEY='...'` and
+`export FLAMES_CLOUD_BASE_URL='...'` in `~/.config/flames/env` — the launcher sources that
+file if it exists, keeping both out of the `.desktop` file entirely.
 
 `scripts/flames.desktop` hardcodes this repo's absolute path — re-copy it if you move the
 project.
