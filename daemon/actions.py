@@ -107,12 +107,17 @@ def resolve_close(target):
     return windows
 
 
-_YES_RE = re.compile(
-    r"^\s*(yes|yeah|yep|sure|do it|confirm|go ahead)\s*[.!]?\s*$", re.I)
+_YES_PREFIX_RE = re.compile(
+    r"^\s*(yes|yeah|yep|sure|do it|confirm|go ahead)\b", re.I)
+_NEGATION_RE = re.compile(
+    r"\b(no|not|don'?t|nevermind|never mind|cancel|stop|wait)\b", re.I)
 
 
 def is_affirmative(text):
-    return bool(_YES_RE.match(text))
+    """A bare 'yes' matches, and so does natural speech like 'yeah close it'
+    or 'yes go ahead' — but a hedge like 'yes but actually no' does not,
+    since a later negation word overrides the leading yes."""
+    return bool(_YES_PREFIX_RE.match(text)) and not _NEGATION_RE.search(text)
 
 
 import asyncio

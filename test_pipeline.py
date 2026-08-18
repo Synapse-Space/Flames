@@ -707,6 +707,18 @@ def test_is_affirmative():
         assert not actions.is_affirmative(phrase), phrase
 
 
+def test_is_affirmative_accepts_natural_multiword_replies():
+    """Regression: real speech to a yes/no question is rarely a bare
+    one-word answer. A leading yes-word with trailing words must still
+    count, unless a negation shows up later in the same reply."""
+    import actions
+    for phrase in ["yeah close it", "yes go ahead", "yeah, close it please",
+                  "sure thing", "yes do it now", "go ahead and close it"]:
+        assert actions.is_affirmative(phrase), phrase
+    for phrase in ["yes wait actually don't", "yeah never mind"]:
+        assert not actions.is_affirmative(phrase), phrase
+
+
 def test_execute_open_launches_the_configured_command():
     """Integration: actually launches a real process (gnome-calculator, per
     Task 3's config.toml), then confirms it started and is reachable via
