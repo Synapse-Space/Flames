@@ -6,7 +6,8 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
 
 - Ubuntu with GNOME on **X11** (`echo $XDG_SESSION_TYPE` must print `x11`)
 - Python 3.11+
-- `ollama` running with `qwen2.5:1.5b` pulled (offline fallback)
+- `ollama` running with `qwen2.5:1.5b` pulled (offline fallback) and `qwen3:8b` pulled
+  (daily briefing generation only — never the interactive voice path)
 - PipeWire with `paplay` available
 - Node 18+ (overlay only)
 
@@ -83,6 +84,7 @@ project.
 | Say "go public" | allow the cloud again |
 | Say "open `<app>`" / "close `<app>`" | Launches or closes a configured app (see `[apps]` in `daemon/config.toml`) |
 | Say "lock the screen" | Locks your session |
+| Say "what's my briefing" | Learning topic + trending GitHub repo, generated once per day and cached |
 
 ## Avatar
 
@@ -117,9 +119,24 @@ Three fixed commands, matched before the LLM ever sees the transcript — see
 Requires `wmctrl` (`sudo apt-get install -y wmctrl`) for the close action; open and lock work
 without it.
 
+## Daily briefing
+
+"What's my briefing" (or "daily briefing" / "today's briefing" / "give me my briefing")
+returns a learning topic and a real trending GitHub repo in one combined answer — see
+`docs/superpowers/specs/2026-08-19-flames-daily-briefings-design.md` for the full design.
+
+- Generated once per calendar day via the local `qwen3:8b` model (`[local] background_model`
+  in `daemon/config.toml`) and cached in `~/.config/flames/briefing.json`. Every later ask
+  that same day returns instantly from cache.
+- Bypasses the cloud router entirely — a once-a-day background job has no reason to use the
+  interactive-latency-optimized path.
+- If GitHub's API is unreachable, the briefing degrades to the learning topic alone rather
+  than failing outright.
+
 ## Not in v1
 
-Wake word, conversation memory, LLM tool-calling, daily briefings, Wayland, and any desktop
-action beyond open/close/lock (shutdown, restart, sleep, arbitrary files/URLs). See the design
-docs at `docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md` and
-`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md`.
+Wake word, conversation memory, LLM tool-calling, Wayland, and any desktop action beyond
+open/close/lock (shutdown, restart, sleep, arbitrary files/URLs). See the design docs at
+`docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md`,
+`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md`, and
+`docs/superpowers/specs/2026-08-19-flames-daily-briefings-design.md`.
