@@ -133,6 +133,14 @@ def private_command(text):
     return None
 
 
+_FORGET_RE = re.compile(r"\b(forget everything|start fresh|new conversation)\b", re.I)
+
+
+def forget_command(text):
+    """True = clear conversation history."""
+    return bool(_FORGET_RE.search(text))
+
+
 class Router:
     """Picks cloud or local. Cloud is the default; local is the safety net."""
 

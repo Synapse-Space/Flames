@@ -39,6 +39,7 @@ private_mode = false
 
 [system]
 prompt = "You are Flames, a terse desktop assistant. Answer in at most three short sentences. You are spoken aloud, so never use markdown, lists, or code blocks."
+history_turns = 6   # in-memory only, resets on restart; say "forget everything" to clear early
 
 [apps]
 firefox = "firefox"

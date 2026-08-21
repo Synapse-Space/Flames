@@ -216,6 +216,17 @@ def test_private_command_detection():
     assert llm.private_command("explain public key crypto") is None
 
 
+def test_forget_command_detection():
+    import llm
+    assert llm.forget_command("forget everything") is True
+    assert llm.forget_command("Forget everything.") is True
+    assert llm.forget_command("start fresh") is True
+    assert llm.forget_command("new conversation") is True
+    assert llm.forget_command("what did I just say") is False
+    assert llm.forget_command("I forgot to forget my keys") is False
+    assert llm.forget_command("what's a fresh start in life") is False
+
+
 def test_respond_returns_text_and_emits_route():
     """Integration: exercises routing, streaming, and the reply accumulator."""
     import asyncio, main
@@ -949,6 +960,96 @@ def test_respond_speaks_action_error_without_crashing():
     reply = asyncio.run(main.respond("open not-a-configured-app", speak_aloud=False))
     assert "don't have" in reply.lower() or "not-a-configured-app" in reply.lower()
     assert main.STATE == "idle"
+
+
+def test_respond_includes_prior_history_in_next_prompt():
+    import asyncio, main
+    main.emit = lambda type_, **kw: _noop()
+    main._HISTORY.clear()
+    captured = []
+    saved = main._stream_with_fallback
+
+    async def fake_stream(messages):
+        captured.append(messages)
+        yield "ok"
+
+    main._stream_with_fallback = fake_stream
+    try:
+        asyncio.run(main.respond("my favorite color is blue", speak_aloud=False))
+        asyncio.run(main.respond("what did I just tell you", speak_aloud=False))
+    finally:
+        main._stream_with_fallback = saved
+        main._HISTORY.clear()
+    assert len(captured) == 2
+    assert len(captured[0]) == 2, "first call has no history yet"
+    second = captured[1]
+    assert len(second) == 4, "second call includes the prior exchange"
+    assert second[1] == {"role": "user", "content": "my favorite color is blue"}
+    assert second[2] == {"role": "assistant", "content": "ok"}
+    assert second[3] == {"role": "user", "content": "what did I just tell you"}
+
+
+def test_history_trims_to_configured_turn_limit():
+    import asyncio, main, config
+    main.emit = lambda type_, **kw: _noop()
+    main._HISTORY.clear()
+    saved = main._stream_with_fallback
+
+    async def fake_stream(messages):
+        yield "reply"
+
+    main._stream_with_fallback = fake_stream
+    try:
+        limit = config.load_config().system.history_turns
+        for i in range(limit + 2):
+            asyncio.run(main.respond(f"message {i}", speak_aloud=False))
+        assert len(main._HISTORY) == limit * 2
+        assert main._HISTORY[0]["content"] == "message 2", \
+            "the two oldest exchanges should have been evicted"
+    finally:
+        main._stream_with_fallback = saved
+        main._HISTORY.clear()
+
+
+def test_failed_generation_not_added_to_history():
+    import asyncio, main
+    main.emit = lambda type_, **kw: _noop()
+    main._HISTORY.clear()
+    saved = main._stream_with_fallback
+
+    async def fake_stream_raises(messages):
+        raise RuntimeError("boom")
+        yield  # pragma: no cover — unreachable, keeps this an async generator
+
+    main._stream_with_fallback = fake_stream_raises
+    try:
+        reply = asyncio.run(main.respond("this will fail", speak_aloud=False))
+    finally:
+        main._stream_with_fallback = saved
+    assert reply == ""
+    assert len(main._HISTORY) == 0
+    main._HISTORY.clear()
+
+
+def test_forget_command_clears_history():
+    import asyncio, main
+    main.emit = lambda type_, **kw: _noop()
+    main._HISTORY.clear()
+    saved = main._stream_with_fallback
+
+    async def fake_stream(messages):
+        yield "ok"
+
+    main._stream_with_fallback = fake_stream
+    try:
+        asyncio.run(main.respond("remember this", speak_aloud=False))
+        assert len(main._HISTORY) == 2
+        reply = asyncio.run(main.respond("forget everything", speak_aloud=False))
+        assert "fresh" in reply.lower() or "forget" in reply.lower()
+        assert len(main._HISTORY) == 0
+    finally:
+        main._stream_with_fallback = saved
+        main._HISTORY.clear()
 
 
 def test_briefing_requested_matches_anchored_phrases():

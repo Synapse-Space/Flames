@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 import time
+from collections import deque
 
 import actions
 import audio
@@ -18,6 +19,8 @@ import websockets
 CFG = config.load_config()
 ROUTER = llm.Router(CFG)
 STATE = "idle"
+# In-memory only, resets on restart — say "forget everything" to clear early.
+_HISTORY = deque(maxlen=2 * CFG.system.history_turns)
 _CLIENTS = set()
 
 
@@ -144,9 +147,15 @@ async def respond(text, speak_aloud=True):
             reply = await briefings.generate_briefing(CFG)
         return await _speak_and_finish(reply, speak_aloud)
 
+    if llm.forget_command(text):
+        _HISTORY.clear()
+        reply = "Alright, starting fresh."
+        return await _speak_and_finish(reply, speak_aloud)
+
     await set_state("thinking")
-    messages = [{"role": "system", "content": CFG.system.prompt},
-                {"role": "user", "content": text}]
+    messages = ([{"role": "system", "content": CFG.system.prompt}]
+                + list(_HISTORY)
+                + [{"role": "user", "content": text}])
     try:
         deltas = _stream_with_fallback(messages)
         if speak_aloud:
@@ -156,6 +165,9 @@ async def respond(text, speak_aloud=True):
     except Exception:
         await set_state("error")
         return ""
+    if reply:
+        _HISTORY.append({"role": "user", "content": text})
+        _HISTORY.append({"role": "assistant", "content": reply})
     await set_state("idle")
     return reply
 
