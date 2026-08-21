@@ -8,6 +8,7 @@ import time
 
 import actions
 import audio
+import briefings
 import config
 import llm
 import stt
@@ -132,6 +133,15 @@ async def respond(text, speak_aloud=True):
             reply, pending = str(exc), None
         if pending is not None:
             _PENDING_ACTION = pending
+        return await _speak_and_finish(reply, speak_aloud)
+
+    if briefings.briefing_requested(text):
+        cached = briefings.load_cached_briefing()
+        if cached:
+            reply = cached
+        else:
+            await set_state("thinking")
+            reply = await briefings.generate_briefing(CFG)
         return await _speak_and_finish(reply, speak_aloud)
 
     await set_state("thinking")

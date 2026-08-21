@@ -1027,6 +1027,43 @@ def test_generate_briefing_reports_ollama_failure_without_caching():
         "a failed generation must not be cached"
 
 
+def test_respond_returns_cached_briefing_without_regenerating():
+    import asyncio, main, briefings
+    main.emit = lambda type_, **kw: _noop()
+    briefings.save_briefing("cached briefing text")
+    called = []
+    saved = briefings.generate_briefing
+
+    async def fake_generate(cfg):
+        called.append(True)
+        return "should not be called"
+
+    briefings.generate_briefing = fake_generate
+    try:
+        reply = asyncio.run(main.respond("what's my briefing", speak_aloud=False))
+    finally:
+        briefings.generate_briefing = saved
+    assert reply == "cached briefing text"
+    assert called == [], "cache hit must not regenerate"
+
+
+def test_respond_generates_briefing_on_cache_miss():
+    import asyncio, main, briefings
+    main.emit = lambda type_, **kw: _noop()
+    briefings.CACHE_PATH.unlink(missing_ok=True)
+    saved = briefings.generate_briefing
+
+    async def fake_generate(cfg):
+        return "freshly generated text"
+
+    briefings.generate_briefing = fake_generate
+    try:
+        reply = asyncio.run(main.respond("daily briefing", speak_aloud=False))
+    finally:
+        briefings.generate_briefing = saved
+    assert reply == "freshly generated text"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
