@@ -920,6 +920,48 @@ def test_respond_speaks_action_error_without_crashing():
     assert main.STATE == "idle"
 
 
+def test_briefing_requested_matches_anchored_phrases():
+    import briefings
+    for phrase in ["briefing", "daily briefing", "what's my briefing",
+                  "today's briefing", "give me my briefing",
+                  "What's my briefing?", "BRIEFING"]:
+        assert briefings.briefing_requested(phrase), phrase
+
+
+def test_briefing_requested_rejects_incidental_mentions():
+    """Anchoring test: mentioning the word must not trigger the command."""
+    import briefings
+    assert not briefings.briefing_requested("what's a legal briefing")
+    assert not briefings.briefing_requested("tell me about court briefings")
+    assert not briefings.briefing_requested("what is a mutex")
+
+
+def test_briefing_cache_round_trip():
+    import briefings
+    briefings.save_briefing("todays real text")
+    assert briefings.load_cached_briefing() == "todays real text"
+
+
+def test_briefing_cache_misses_with_no_file():
+    import briefings
+    briefings.CACHE_PATH.unlink(missing_ok=True)
+    assert briefings.load_cached_briefing() is None
+
+
+def test_briefing_cache_misses_on_stale_date():
+    import briefings, json
+    briefings.CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    briefings.CACHE_PATH.write_text(json.dumps({"date": "2000-01-01", "text": "old"}))
+    assert briefings.load_cached_briefing() is None
+
+
+def test_briefing_cache_misses_on_corrupt_file():
+    import briefings
+    briefings.CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    briefings.CACHE_PATH.write_text("not valid json{{{")
+    assert briefings.load_cached_briefing() is None
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
