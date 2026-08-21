@@ -85,6 +85,7 @@ project.
 | Say "open `<app>`" / "close `<app>`" | Launches or closes a configured app (see `[apps]` in `daemon/config.toml`) |
 | Say "lock the screen" | Locks your session |
 | Say "what's my briefing" | Learning topic + trending GitHub repo, generated once per day and cached |
+| Say "forget everything" / "start fresh" / "new conversation" | Clears conversation history immediately |
 
 ## Avatar
 
@@ -133,10 +134,23 @@ returns a learning topic and a real trending GitHub repo in one combined answer 
 - If GitHub's API is unreachable, the briefing degrades to the learning topic alone rather
   than failing outright.
 
+## Conversation memory
+
+The chat path (not actions or briefings) remembers the last `[system] history_turns`
+exchanges (default 6) and includes them in the next prompt, so a follow-up like "what did I
+just tell you" actually works.
+
+- In-memory only — resets on daemon restart, no new state file. Say "forget everything" /
+  "start fresh" / "new conversation" to clear it early.
+- A failed generation is never added to history, so a broken exchange can't poison later
+  context.
+- Chat-only scope: action/briefing replies are deterministic one-shot commands, not something
+  you'd naturally follow up on conversationally, so they never touch history.
+
 ## Not in v1
 
-Wake word, conversation memory, LLM tool-calling, Wayland, and any desktop action beyond
-open/close/lock (shutdown, restart, sleep, arbitrary files/URLs). See the design docs at
+Wake word, LLM tool-calling, Wayland, and any desktop action beyond open/close/lock (shutdown,
+restart, sleep, arbitrary files/URLs). See the design docs at
 `docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md`,
 `docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md`, and
 `docs/superpowers/specs/2026-08-19-flames-daily-briefings-design.md`.
