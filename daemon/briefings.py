@@ -33,3 +33,55 @@ def load_cached_briefing():
 def save_briefing(text):
     CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(json.dumps({"date": date.today().isoformat(), "text": text}))
+
+
+from datetime import timedelta
+
+import httpx
+
+SEARCH_URL = "https://api.github.com/search/repositories"
+
+
+def fetch_trending_repo():
+    """Top starred repo created in the last 7 days. None on any failure —
+    callers treat that as 'skip the repo section', not a fatal error."""
+    since = (date.today() - timedelta(days=7)).isoformat()
+    params = {"q": f"created:>{since}", "sort": "stars", "order": "desc",
+              "per_page": 1}
+    try:
+        r = httpx.get(SEARCH_URL, params=params, timeout=10.0)
+        r.raise_for_status()
+        items = r.json().get("items") or []
+    except (httpx.HTTPError, ValueError):
+        return None
+    if not items:
+        return None
+    repo = items[0]
+    return {
+        "full_name": repo.get("full_name", "unknown"),
+        "description": repo.get("description") or "no description",
+        "stargazers_count": repo.get("stargazers_count", 0),
+        "language": repo.get("language") or "unspecified",
+        "html_url": repo.get("html_url", ""),
+    }
+
+
+def build_prompt(repo):
+    topic_instruction = (
+        "Pick one software-engineering or computer-science concept a working "
+        "engineer would benefit from learning today, and explain it in 2-3 "
+        "short sentences. No markdown, no lists — this will be spoken aloud."
+    )
+    if repo is None:
+        return (
+            f"{topic_instruction}\n\n"
+            "Also mention in one short sentence that trending GitHub repos "
+            "were unavailable today."
+        )
+    return (
+        f"{topic_instruction}\n\n"
+        "Then, in 2-3 more short sentences, explain in plain language what "
+        f"this real trending GitHub repo does: {repo['full_name']} — "
+        f"{repo['description']} (language: {repo['language']}, "
+        f"{repo['stargazers_count']} stars)."
+    )

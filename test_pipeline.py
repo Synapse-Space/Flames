@@ -962,6 +962,46 @@ def test_briefing_cache_misses_on_corrupt_file():
     assert briefings.load_cached_briefing() is None
 
 
+def test_build_prompt_includes_repo_facts_when_present():
+    import briefings
+    repo = {"full_name": "acme/widget", "description": "A fast widget maker",
+            "stargazers_count": 4321, "language": "Rust",
+            "html_url": "https://github.com/acme/widget"}
+    prompt = briefings.build_prompt(repo)
+    assert "acme/widget" in prompt
+    assert "A fast widget maker" in prompt
+    assert "4321" in prompt
+    assert "Rust" in prompt
+
+
+def test_build_prompt_notes_unavailable_repo_section():
+    import briefings
+    prompt = briefings.build_prompt(None)
+    assert "acme" not in prompt.lower()
+    assert "unavailable" in prompt.lower() or "not available" in prompt.lower() \
+        or "couldn't" in prompt.lower()
+
+
+def test_fetch_trending_repo_returns_a_repo_shape():
+    """Integration: real call to the actual GitHub API."""
+    import briefings
+    repo = briefings.fetch_trending_repo()
+    assert repo is None or {"full_name", "description", "stargazers_count",
+                            "language", "html_url"} <= repo.keys()
+
+
+def test_fetch_trending_repo_handles_network_failure():
+    """No real network failure to trigger, so this exercises the actual
+    error path by pointing httpx at a guaranteed-dead port."""
+    import briefings
+    saved = briefings.SEARCH_URL
+    briefings.SEARCH_URL = "http://127.0.0.1:9/search/repositories"
+    try:
+        assert briefings.fetch_trending_repo() is None
+    finally:
+        briefings.SEARCH_URL = saved
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
