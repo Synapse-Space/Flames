@@ -1002,6 +1002,31 @@ def test_fetch_trending_repo_handles_network_failure():
         briefings.SEARCH_URL = saved
 
 
+def test_generate_briefing_produces_real_text_and_caches_it():
+    """Integration: requires ollama running with qwen3:8b pulled."""
+    import asyncio, briefings, config
+    briefings.CACHE_PATH.unlink(missing_ok=True)
+    cfg = config.load_config()
+    text = asyncio.run(briefings.generate_briefing(cfg))
+    assert text.strip(), "generate_briefing produced no text"
+    assert briefings.load_cached_briefing() == text
+
+
+def test_generate_briefing_reports_ollama_failure_without_caching():
+    import asyncio, briefings, config
+    briefings.CACHE_PATH.unlink(missing_ok=True)
+    cfg = config.load_config()
+    saved = cfg.local.ollama_url
+    cfg.local.ollama_url = "http://127.0.0.1:9"
+    try:
+        text = asyncio.run(briefings.generate_briefing(cfg))
+    finally:
+        cfg.local.ollama_url = saved
+    assert "briefing" in text.lower() or "ollama" in text.lower()
+    assert briefings.load_cached_briefing() is None, \
+        "a failed generation must not be cached"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

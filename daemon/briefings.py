@@ -85,3 +85,30 @@ def build_prompt(repo):
         f"{repo['description']} (language: {repo['language']}, "
         f"{repo['stargazers_count']} stars)."
     )
+
+
+async def generate_briefing(cfg):
+    """Fetch, generate, cache, and return today's briefing text.
+
+    Never raises: a fetch or generation failure becomes part of the
+    returned text instead of an exception, matching the rest of this
+    codebase's 'every failure speaks a reason' rule.
+    """
+    repo = fetch_trending_repo()
+    prompt = build_prompt(repo)
+    url = cfg.local.ollama_url.rstrip("/") + "/api/chat"
+    body = {
+        "model": cfg.local.background_model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "think": False,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as c:
+            r = await c.post(url, json=body)
+            r.raise_for_status()
+            text = r.json()["message"]["content"].strip()
+    except (httpx.HTTPError, KeyError, ValueError):
+        return "Couldn't generate today's briefing — is ollama running?"
+    save_briefing(text)
+    return text

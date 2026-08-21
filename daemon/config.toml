@@ -8,6 +8,7 @@ circuit_open_s = 60
 [local]
 ollama_url = "http://localhost:11434"
 model = "qwen2.5:1.5b"
+background_model = "qwen3:8b"   # non-interactive only: briefings, never the voice path
 
 [stt]
 model = "base.en"
