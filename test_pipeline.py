@@ -505,6 +505,37 @@ def test_ws_client_messages_are_dispatched():
     assert config.load_state()["x"] == 11
 
 
+def test_ws_server_rejects_cross_origin_connections():
+    """Regression: WS handshakes aren't subject to CORS, so a malicious web
+    page open in the user's browser could otherwise connect and silently
+    trigger the mic. Only file:// (the real overlay) and no-Origin clients
+    (our own tooling) may connect; any http(s) page origin must be rejected."""
+    import asyncio, websockets, main
+
+    async def go():
+        async with websockets.serve(main.ws_handler, "127.0.0.1", 0,
+                                    origins=main.ALLOWED_WS_ORIGINS) as server:
+            port = server.sockets[0].getsockname()[1]
+
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+                await ws.recv()  # legitimate no-origin client connects fine
+
+            async with websockets.connect(
+                    f"ws://127.0.0.1:{port}",
+                    additional_headers={"Origin": "file://"}) as ws:
+                await ws.recv()  # the real overlay's origin connects fine
+
+            try:
+                async with websockets.connect(
+                        f"ws://127.0.0.1:{port}",
+                        additional_headers={"Origin": "https://evil.example.com"}):
+                    assert False, "malicious web-page origin must be rejected"
+            except websockets.InvalidStatus as exc:
+                assert exc.response.status_code == 403
+
+    asyncio.run(go())
+
+
 def test_cancel_stops_speech_and_returns_to_idle():
     import asyncio, main
     asyncio.run(main.set_state("speaking"))

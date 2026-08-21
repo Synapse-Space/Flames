@@ -259,12 +259,22 @@ async def ws_handler(ws):
         _CLIENTS.discard(ws)
 
 
+# Binding to loopback alone doesn't stop cross-site WebSocket hijacking — WS
+# handshakes aren't subject to CORS, so any web page open in a browser tab
+# could otherwise connect and send {"type":"activate"} to silently trigger
+# the mic. Restrict to the overlay's real Origin (file://, confirmed
+# empirically) plus no-Origin clients (our own test scripts and CLI tools);
+# any http(s) page origin is rejected.
+ALLOWED_WS_ORIGINS = ["file://", None]
+
+
 async def serve():
     """Run the WS server alongside the voice loop until interrupted."""
     stt.warmup(CFG)
     await tts.ensure_filler(CFG)
     start_hotkey(asyncio.get_running_loop())
-    async with websockets.serve(ws_handler, "127.0.0.1", CFG.ui.ws_port):
+    async with websockets.serve(ws_handler, "127.0.0.1", CFG.ui.ws_port,
+                                origins=ALLOWED_WS_ORIGINS):
         print(f"flames listening on ws://127.0.0.1:{CFG.ui.ws_port}", flush=True)
         await set_state("idle")
         await asyncio.Future()   # run forever
