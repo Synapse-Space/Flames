@@ -1196,6 +1196,26 @@ def test_respond_generates_briefing_on_cache_miss():
     assert reply == "freshly generated text"
 
 
+def test_load_model_returns_a_working_model_for_the_configured_name():
+    import wakeword, config
+    cfg = config.load_config()
+    wm = wakeword.load_model(cfg)
+    assert wm is not None
+    assert wm.key  # non-empty string
+    assert hasattr(wm.model, "predict")
+
+
+def test_load_model_returns_none_for_an_unknown_name():
+    import wakeword, config
+    cfg = config.load_config()
+    saved = cfg.wake_word.model
+    cfg.wake_word.model = "not-a-real-wake-word-name"
+    try:
+        assert wakeword.load_model(cfg) is None
+    finally:
+        cfg.wake_word.model = saved
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

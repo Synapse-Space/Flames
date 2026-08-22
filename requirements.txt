@@ -5,3 +5,4 @@ sounddevice>=0.4.6
 faster-whisper>=1.0
 piper-tts>=1.2
 pynput>=1.7
+openwakeword<0.5.0

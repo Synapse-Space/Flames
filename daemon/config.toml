@@ -46,3 +46,8 @@ firefox = "firefox"
 terminal = "gnome-terminal"
 text-editor = "gnome-text-editor"
 calculator = "gnome-calculator"
+
+[wake_word]
+enabled = true
+model = "hey_jarvis"
+threshold = 0.5
