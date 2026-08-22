@@ -1261,6 +1261,89 @@ def test_wake_model_ignores_unrelated_speech():
         f"unrelated speech scored {max(scores)}, above threshold {cfg.wake_word.threshold}"
 
 
+def test_wakeword_start_stop_lifecycle_leaves_no_lingering_thread():
+    import time, threading, wakeword, config
+
+    def fake_detected():
+        pass
+
+    class FakeModel:
+        def predict(self, frame):
+            return {"fake": 0.0}
+
+    before = threading.active_count()
+    wakeword.start(wakeword.WakeModel(model=FakeModel(), key="fake"),
+                   config.load_config(), fake_detected)
+    time.sleep(0.2)
+    assert threading.active_count() == before + 1
+    wakeword.stop()
+    time.sleep(0.2)
+    assert threading.active_count() == before
+
+
+def test_wakeword_start_and_stop_are_idempotent():
+    import wakeword, config
+
+    class FakeModel:
+        def predict(self, frame):
+            return {"fake": 0.0}
+
+    wm = wakeword.WakeModel(model=FakeModel(), key="fake")
+    cfg = config.load_config()
+    wakeword.start(wm, cfg, lambda: None)
+    wakeword.start(wm, cfg, lambda: None)  # must not raise or spawn a second thread
+    wakeword.stop()
+    wakeword.stop()  # must not raise
+
+
+def test_listen_once_pauses_and_resumes_wakeword_around_its_body():
+    """Monkeypatched, no real hardware — proves the coupling logic, not the
+    listener itself (that's Task 1/2's job)."""
+    import asyncio, main, wakeword
+    calls = []
+    saved_start, saved_stop = wakeword.start, wakeword.stop
+    saved_record = main.audio.record
+    wakeword.start = lambda *a, **kw: calls.append("start")
+    wakeword.stop = lambda: calls.append("stop")
+    main.WAKE_MODEL = object()  # any non-None sentinel
+
+    async def fake_record(cfg, on_level, cancel_event=None):
+        calls.append("record")
+        return b"\x00" * (16000 * 2)  # silence -> empty transcript -> early return
+
+    main.audio.record = fake_record
+    try:
+        asyncio.run(main.listen_once())
+    finally:
+        wakeword.start, wakeword.stop = saved_start, saved_stop
+        main.audio.record = saved_record
+        main.WAKE_MODEL = None
+    assert calls == ["stop", "record", "start"], calls
+
+
+def test_listen_once_resumes_wakeword_even_on_recording_error():
+    import asyncio, main, wakeword
+    calls = []
+    saved_start, saved_stop = wakeword.start, wakeword.stop
+    saved_record = main.audio.record
+    wakeword.start = lambda *a, **kw: calls.append("start")
+    wakeword.stop = lambda: calls.append("stop")
+    main.WAKE_MODEL = object()
+
+    async def failing_record(cfg, on_level, cancel_event=None):
+        raise RuntimeError("no mic")
+
+    main.audio.record = failing_record
+    try:
+        asyncio.run(main.listen_once())
+    finally:
+        wakeword.start, wakeword.stop = saved_start, saved_stop
+        main.audio.record = saved_record
+        main.WAKE_MODEL = None
+    assert calls == ["stop", "start"], \
+        "wakeword must resume even when the mic recording itself fails"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

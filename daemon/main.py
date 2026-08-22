@@ -14,6 +14,7 @@ import config
 import llm
 import stt
 import tts
+import wakeword
 import websockets
 
 CFG = config.load_config()
@@ -192,30 +193,34 @@ _RECORD_CANCEL = None
 async def listen_once():
     """One activation: record -> transcribe -> respond -> speak."""
     global _RECORD_CANCEL
-    tts.stop_speaking()
-    await set_state("listening")
-
-    async def on_level(v):
-        await emit("level", rms=v)
-
-    _RECORD_CANCEL = threading.Event()
+    wakeword.stop()
     try:
-        pcm = await audio.record(CFG, on_level, cancel_event=_RECORD_CANCEL)
-    except Exception as exc:
-        await emit("error", message=f"no microphone: {exc}")
-        await set_state("error")
-        return
-    if _RECORD_CANCEL.is_set():
-        return  # cancelled mid-recording; caller already set state
+        tts.stop_speaking()
+        await set_state("listening")
 
-    await set_state("thinking")
-    text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
-    await emit("transcript", text=text, final=True)
-    if not text:
-        await set_state("idle")   # shrug: never call the LLM on silence
-        return
+        async def on_level(v):
+            await emit("level", rms=v)
 
-    await respond(text)
+        _RECORD_CANCEL = threading.Event()
+        try:
+            pcm = await audio.record(CFG, on_level, cancel_event=_RECORD_CANCEL)
+        except Exception as exc:
+            await emit("error", message=f"no microphone: {exc}")
+            await set_state("error")
+            return
+        if _RECORD_CANCEL.is_set():
+            return  # cancelled mid-recording; caller already set state
+
+        await set_state("thinking")
+        text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
+        await emit("transcript", text=text, final=True)
+        if not text:
+            await set_state("idle")   # shrug: never call the LLM on silence
+            return
+
+        await respond(text)
+    finally:
+        _start_wakeword()
 
 
 async def voice_loop():
@@ -271,6 +276,20 @@ async def ws_handler(ws):
         _CLIENTS.discard(ws)
 
 
+WAKE_MODEL = None
+
+
+def _start_wakeword():
+    if not (CFG.wake_word.enabled and WAKE_MODEL is not None):
+        return
+    loop = asyncio.get_running_loop()
+
+    def fire():
+        asyncio.run_coroutine_threadsafe(on_hotkey(), loop)
+
+    wakeword.start(WAKE_MODEL, CFG, fire)
+
+
 # Binding to loopback alone doesn't stop cross-site WebSocket hijacking — WS
 # handshakes aren't subject to CORS, so any web page open in a browser tab
 # could otherwise connect and send {"type":"activate"} to silently trigger
@@ -282,9 +301,13 @@ ALLOWED_WS_ORIGINS = ["file://", None]
 
 async def serve():
     """Run the WS server alongside the voice loop until interrupted."""
+    global WAKE_MODEL
     stt.warmup(CFG)
     await tts.ensure_filler(CFG)
+    if CFG.wake_word.enabled:
+        WAKE_MODEL = wakeword.load_model(CFG)
     start_hotkey(asyncio.get_running_loop())
+    _start_wakeword()
     async with websockets.serve(ws_handler, "127.0.0.1", CFG.ui.ws_port,
                                 origins=ALLOWED_WS_ORIGINS):
         print(f"flames listening on ws://127.0.0.1:{CFG.ui.ws_port}", flush=True)
