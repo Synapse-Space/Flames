@@ -1216,6 +1216,51 @@ def test_load_model_returns_none_for_an_unknown_name():
         cfg.wake_word.model = saved
 
 
+def test_wake_model_detects_the_real_wake_phrase():
+    """Integration: synthesizes real speech with piper and feeds it through
+    the actual model — the same technique used to validate this design."""
+    import subprocess, numpy as np, wakeword, tts, config
+    cfg = config.load_config()
+    wm = wakeword.load_model(cfg)
+    assert wm is not None
+
+    raw = subprocess.run([tts.PIPER_BIN, "-m", str(tts.voice_path(cfg)),
+                          "--output-raw"],
+                         input=b"hey jarvis", capture_output=True, check=True).stdout
+    src = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    idx = np.linspace(0, len(src) - 1, int(len(src) * 16000 / 22050))
+    pcm16k = np.interp(idx, np.arange(len(src)), src).astype("<i2")
+
+    scores = []
+    for i in range(0, len(pcm16k) - 1280, 1280):
+        pred = wm.model.predict(pcm16k[i:i + 1280])
+        scores.append(pred[wm.key])
+    assert max(scores) > cfg.wake_word.threshold, \
+        f"max score {max(scores)} did not clear threshold {cfg.wake_word.threshold}"
+
+
+def test_wake_model_ignores_unrelated_speech():
+    import subprocess, numpy as np, wakeword, tts, config
+    cfg = config.load_config()
+    wm = wakeword.load_model(cfg)
+    assert wm is not None
+
+    raw = subprocess.run([tts.PIPER_BIN, "-m", str(tts.voice_path(cfg)),
+                          "--output-raw"],
+                         input=b"what is a mutex and why does it matter",
+                         capture_output=True, check=True).stdout
+    src = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    idx = np.linspace(0, len(src) - 1, int(len(src) * 16000 / 22050))
+    pcm16k = np.interp(idx, np.arange(len(src)), src).astype("<i2")
+
+    scores = []
+    for i in range(0, len(pcm16k) - 1280, 1280):
+        pred = wm.model.predict(pcm16k[i:i + 1280])
+        scores.append(pred[wm.key])
+    assert max(scores) < cfg.wake_word.threshold, \
+        f"unrelated speech scored {max(scores)}, above threshold {cfg.wake_word.threshold}"
+
+
 def run():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
