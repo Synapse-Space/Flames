@@ -51,3 +51,35 @@ calculator = "gnome-calculator"
 enabled = true
 model = "hey_jarvis"
 threshold = 0.5
+
+
+# Folders reachable by voice: every direct child of a root, plus the aliases.
+# Nothing outside this list can be opened by a spoken name.
+[places]
+roots = ["~/Desktop/mygitprojects"]
+
+[places.aliases]
+home = "~"
+desktop = "~/Desktop"
+downloads = "~/Downloads"
+documents = "~/Documents"
+pictures = "~/Pictures"
+videos = "~/Videos"
+music = "~/Music"
+projects = "~/Desktop/mygitprojects"
+flames = "~/Desktop/mygitprojects/new"
+
+# "start work" runs each step in order, as if you had said it.
+[work_modes]
+work = ["open flames in code", "open flames in terminal", "open chrome"]
+
+[dev]
+test_timeout_s = 300
+
+# Optional per-folder override, keyed by folder name. Without one, the test
+# command is detected from the project's own files.
+[dev.tests]
+new = ".venv/bin/python test_pipeline.py"
+
+[search]
+url = "https://www.google.com/search?q={query}"
