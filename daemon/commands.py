@@ -22,7 +22,7 @@ class Command:
 
 
 _LEAD_RE = re.compile(
-    r"^(?:(?:hey|ok|okay)\s+jarvis|jarvis|(?:can|could|would|will) you|please)\b[\s,]*",
+    r"^(?:(?:hey|ok|okay)\s+jarvis|jarvis|(?:can|could|would|will) you|please|and|then)\b[\s,]*",
     re.I)
 _TAIL_RE = re.compile(r"(?:[\s,]+(?:please|for me|thanks|thank you))+$", re.I)
 

@@ -22,6 +22,8 @@ if __name__ == "__main__":
     assert normalize("Hey Jarvis, please open Firefox.") == "open Firefox"
     assert normalize("Could you lock the screen, please?") == "lock the screen"
     assert normalize("  Minimize   Chrome. ") == "Minimize Chrome"
+    assert normalize("and minimize chrome.") == "minimize chrome"   # clipped "hey jarvis"
+    assert normalize("android") == "android"
     assert normalize("pleased to meet you") == "pleased to meet you"
     config.load_config().places.aliases.home
     with tempfile.TemporaryDirectory() as d:
