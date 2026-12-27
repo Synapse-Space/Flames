@@ -37,3 +37,16 @@ def normalize(text):
     while (stripped := _LEAD_RE.sub("", text)) != text:
         text = stripped
     return _TAIL_RE.sub("", text).strip(" .,!?")
+
+
+_YES = r"(?:yes|yeah|yep|yup|sure|ok|okay|confirm|do it|go ahead)"
+# Only words that can pad out a yes. Anything else ("yes, what's the weather",
+# "confirm my dentist appointment") is a new sentence, not consent.
+_PAD = (r"(?:yes|yeah|sure|ok|okay|please|thing|do|it|them|now|go|ahead|and|then|"
+        r"close|quit|run|turn|off|the|that|this|all|tests?|windows?|confirm|jarvis|flames)")
+_AFFIRMATIVE_RE = re.compile(rf"{_YES}(?:[\s,]+{_PAD})*", re.I)
+
+
+def is_affirmative(text):
+    """The whole reply must be a yes, not merely start with one."""
+    return bool(_AFFIRMATIVE_RE.fullmatch(" ".join(text.split()).strip(" .,!")))

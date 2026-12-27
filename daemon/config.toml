@@ -31,6 +31,7 @@ silence_ms = 1200
 # tuning this number further.
 rms_threshold = 0.045
 max_record_s = 30
+start_timeout_s = 8   # give up if nobody speaks after the mic opens
 
 [ui]
 ws_port = 8765

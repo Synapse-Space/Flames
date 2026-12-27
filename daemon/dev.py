@@ -50,7 +50,7 @@ def match(text, cfg):
                 argv = _test_argv(path, label, cfg)
             except CommandError as exc:
                 return _failing(exc)
-            return Command(lambda: run_tests(path, label, argv, cfg.dev.test_timeout_s),
+            return Command(lambda: run_tests(path, label, argv, cfg),
                            confirm=f"Run tests in {label}?")
     return None
 
@@ -192,7 +192,14 @@ def _uses_pytest(path):
             or any((path / "tests").rglob("*.py")))
 
 
-async def run_tests(path, label, argv, timeout):
+def _child_env(cfg):
+    """Project code has no business seeing the assistant's own credentials."""
+    ours = {cfg.cloud.api_key_env, cfg.cloud.base_url_env}
+    return {k: v for k, v in os.environ.items() if k not in ours}
+
+
+async def run_tests(path, label, argv, cfg):
+    timeout = cfg.dev.test_timeout_s
     # Output goes straight to the file, so memory stays flat however much is
     # printed, and a background process the tests leave behind can't hold a
     # pipe open and make a finished run look hung.
@@ -203,7 +210,7 @@ async def run_tests(path, label, argv, timeout):
         raise CommandError("I couldn't write the test log.") from None
     with log:
         proc = await _start(argv, cwd=path, stdout=log, stderr=asyncio.subprocess.STDOUT,
-                            env=os.environ | {"CI": "1"})
+                            env=_child_env(cfg) | {"CI": "1"})
         try:
             code = await _finish(proc, proc.wait(), timeout)
         except asyncio.TimeoutError:
@@ -233,7 +240,7 @@ def _counts(output):
             n = {word.rstrip("s"): int(num)
                  for num, word in re.findall(r"(\d+) ([a-z]+)", m[1])}
             found.append((n.get("passed", 0), n.get("failed", 0) + n.get("error", 0)))
-    for m in re.finditer(r"^\W*(\d+)/(\d+) (?:tests? )?passed\b", output, re.M):
+    for m in re.finditer(r"^[^\w\n]{0,20}(\d+)/(\d+) (?:tests? )?passed\b", output, re.M):
         found.append((int(m[1]), int(m[2]) - int(m[1])))
     return found[0] if len(found) == 1 else None
 

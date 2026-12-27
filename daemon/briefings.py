@@ -4,6 +4,7 @@ No scheduler anywhere in this file. "Once per day" is purely a date-stamped
 cache check — the first ask each day regenerates, every later ask that same
 day returns the cached text instantly.
 """
+import asyncio
 import json
 import re
 from datetime import date
@@ -17,7 +18,7 @@ _BRIEFING_RE = re.compile(
 
 
 def briefing_requested(text):
-    return bool(_BRIEFING_RE.match(text))
+    return bool(_BRIEFING_RE.match(normalize(text)))
 
 
 def load_cached_briefing():
@@ -38,6 +39,8 @@ def save_briefing(text):
 from datetime import timedelta
 
 import httpx
+
+from commands import normalize
 
 SEARCH_URL = "https://api.github.com/search/repositories"
 
@@ -103,7 +106,7 @@ async def generate_briefing(cfg):
     returned text instead of an exception, matching the rest of this
     codebase's 'every failure speaks a reason' rule.
     """
-    repo = fetch_trending_repo()
+    repo = await asyncio.to_thread(fetch_trending_repo)
     prompt = build_prompt(repo)
     url = cfg.local.ollama_url.rstrip("/") + "/api/chat"
     body = {

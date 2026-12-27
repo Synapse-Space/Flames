@@ -31,8 +31,10 @@ def load_model(cfg):
         return None
 
 
+import contextlib
 import queue
 import threading
+import time
 
 import numpy as np
 
@@ -57,7 +59,33 @@ def flush(wake_model):
         wake_model.model.predict(silence)
 
 
-def _watch_blocking(wake_model, threshold, on_detected, stop_event):
+RETRY_S = 3       # between attempts to reopen a mic that failed
+STALL_S = 3       # a stream that delivers nothing for this long is dead
+
+
+def _watch_blocking(wake_model, threshold, on_detected, stop_event, on_error=None):
+    """Keep listening through mic failures. An audio-service restart or an
+    unplugged headset must not leave Flames permanently deaf."""
+    failed = False
+    while not stop_event.is_set():
+        try:
+            return _watch_once(wake_model, threshold, on_detected, stop_event)
+        except Exception as exc:
+            print(f"wake word: mic unavailable, retrying: {exc}", flush=True)
+            if not failed and on_error is not None:
+                on_error()   # once per outage, not once per retry
+            failed = True
+        if stop_event.wait(RETRY_S):
+            return
+        with contextlib.suppress(Exception):
+            # PortAudio lists devices once, at init: without this it keeps
+            # looking for the ones that went away.
+            import sounddevice as sd
+            sd._terminate()
+            sd._initialize()
+
+
+def _watch_once(wake_model, threshold, on_detected, stop_event):
     """Listens until the phrase is heard once, then exits. The caller re-arms
     with start() after handling it, so one utterance is one activation."""
     import sounddevice as sd
@@ -70,11 +98,15 @@ def _watch_blocking(wake_model, threshold, on_detected, stop_event):
 
     with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16",
                            blocksize=FRAME, callback=callback):
+        heard_at = time.monotonic()
         while not stop_event.is_set():
             try:
                 block = q.get(timeout=0.5)
             except queue.Empty:
+                if time.monotonic() - heard_at > STALL_S:
+                    raise RuntimeError("the mic stopped sending audio")
                 continue
+            heard_at = time.monotonic()
             frame = np.frombuffer(block, dtype="<i2")
             score = wake_model.model.predict(frame)[wake_model.key]
             if score > threshold and not stop_event.is_set():
@@ -82,7 +114,7 @@ def _watch_blocking(wake_model, threshold, on_detected, stop_event):
                 return
 
 
-def start(wake_model, cfg, on_detected):
+def start(wake_model, cfg, on_detected, on_error=None):
     """Idempotent: a no-op if already running. Replaces a listener that has
     exited, whether from a detection or a mic error."""
     global _thread, _stop_event
@@ -91,7 +123,8 @@ def start(wake_model, cfg, on_detected):
     _stop_event = threading.Event()
     _thread = threading.Thread(
         target=_watch_blocking,
-        args=(wake_model, cfg.wake_word.threshold, on_detected, _stop_event),
+        args=(wake_model, cfg.wake_word.threshold, on_detected, _stop_event,
+              on_error),
         daemon=True)
     _thread.start()
 

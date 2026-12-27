@@ -5,17 +5,25 @@ import json
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 
-import actions
 import audio
 import briefings
 import config
+import desktop
+import dev
+import dictation
 import llm
+import reminders
 import stt
+import system
 import tts
 import wakeword
+import websearch
 import websockets
+import workmodes
+from commands import CommandError, is_affirmative, normalize
 
 CFG = config.load_config()
 ROUTER = llm.Router(CFG)
@@ -94,7 +102,70 @@ async def speak_reply(deltas):
     return "".join(parts)
 
 
-_PENDING_ACTION = None
+# A confirmation outlives the question only briefly: a "yes" said minutes later
+# is about something else.
+CONFIRM_TTL_S = 45
+_PENDING = None        # (async callable, deadline) awaiting a spoken yes
+_DICTATING = False
+
+
+def _set_pending(run):
+    global _PENDING
+    _PENDING = (run, time.monotonic() + CONFIRM_TTL_S)
+
+
+def _set_dictating(value):
+    global _DICTATING
+    _DICTATING = value
+
+
+def _clear_followups():
+    """Forget any open question or dictation session."""
+    global _PENDING
+    _PENDING = None
+    _set_dictating(False)
+
+
+def match_command(text):
+    """First module to recognise the sentence wins. desktop is last because
+    "open <name>" is the broadest pattern."""
+    for match in (reminders.match, websearch.match, dev.match, system.match,
+                  lambda t, c: dictation.match(t, c, _set_dictating),
+                  lambda t, c: workmodes.match(t, c, _dispatch_step),
+                  desktop.match):
+        command = match(text, CFG)
+        if command is not None:
+            return command
+    return None
+
+
+async def _dispatch_step(text):
+    """Run one work-mode step. Nobody is there to answer a question midway, so
+    a step that needs confirmation is refused."""
+    command = match_command(text)
+    if command is None:
+        raise CommandError(f"I don't know how to {text}.")
+    if command.confirm:
+        raise CommandError(f"{text} needs confirmation.")
+    try:
+        return await command.run()
+    except desktop.NeedsConfirm:
+        raise CommandError(f"{text} needs confirmation.") from None
+
+
+async def _run_command(run):
+    """Every failure becomes a spoken sentence; the state never sticks."""
+    await set_state("thinking")
+    try:
+        return await run()
+    except desktop.NeedsConfirm as ask:
+        _set_pending(ask.run)
+        return ask.question
+    except CommandError as exc:
+        return str(exc)
+    except Exception:
+        traceback.print_exc()
+        return "Sorry, that didn't work."
 
 
 async def _speak_and_finish(reply, speak_aloud):
@@ -108,19 +179,27 @@ async def _speak_and_finish(reply, speak_aloud):
 
 async def respond(text, speak_aloud=True):
     """Full text->text (and optionally ->speech) path. Returns the reply."""
-    global _PENDING_ACTION
+    global _PENDING
     tts.stop_speaking()
 
-    if _PENDING_ACTION is not None:
-        pending, _PENDING_ACTION = _PENDING_ACTION, None
-        if actions.is_affirmative(text):
-            try:
-                reply = await actions.execute(pending, CFG)
-            except actions.ActionError as exc:
-                reply = str(exc)
-        else:
-            reply = "Okay, cancelled."
-        return await _speak_and_finish(reply, speak_aloud)
+    if _PENDING is not None:
+        (run, deadline), _PENDING = _PENDING, None
+        if time.monotonic() < deadline:
+            reply = (await _run_command(run) if is_affirmative(text)
+                     else "Okay, cancelled.")
+            return await _speak_and_finish(reply, speak_aloud)
+
+    if _DICTATING:
+        if dictation.is_stop(text):
+            _set_dictating(False)
+            return await _speak_and_finish("Dictation off.", speak_aloud)
+        try:
+            await dictation.type_text(text)
+        except CommandError as exc:
+            _set_dictating(False)
+            return await _speak_and_finish(str(exc), speak_aloud)
+        await set_state("idle")
+        return ""
 
     cmd = llm.private_command(text)
     if cmd is not None:
@@ -129,14 +208,13 @@ async def respond(text, speak_aloud=True):
                  if cmd else "Private mode off. Using the cloud again.")
         return await _speak_and_finish(reply, speak_aloud)
 
-    action = actions.parse_action(text)
-    if action is not None:
-        try:
-            reply, pending = await actions.handle(action, CFG)
-        except actions.ActionError as exc:
-            reply, pending = str(exc), None
-        if pending is not None:
-            _PENDING_ACTION = pending
+    command = match_command(text)
+    if command is not None:
+        if command.confirm:
+            _set_pending(command.run)
+            reply = command.confirm
+        else:
+            reply = await _run_command(command.run)
         return await _speak_and_finish(reply, speak_aloud)
 
     if briefings.briefing_requested(text):
@@ -188,39 +266,56 @@ async def text_loop(speak_aloud=True):
 
 
 _RECORD_CANCEL = None
+# One conversation at a time. A cancelled task still has cleanup to do, and its
+# `finally` re-arms the wake word; without the lock that lands in the middle of
+# the next recording.
+_LISTEN_LOCK = asyncio.Lock()
 
 
 async def listen_once():
-    """One activation: record -> transcribe -> respond -> speak."""
-    global _RECORD_CANCEL
-    wakeword.stop()
-    try:
-        tts.stop_speaking()
-        await set_state("listening")
-
-        async def on_level(v):
-            await emit("level", rms=v)
-
-        _RECORD_CANCEL = threading.Event()
+    """One activation. Keeps the mic open for follow-ups Flames itself asked
+    for: the answer to a confirmation, or the next dictated sentence."""
+    async with _LISTEN_LOCK:
+        wakeword.stop()
         try:
-            pcm = await audio.record(CFG, on_level, cancel_event=_RECORD_CANCEL)
-        except Exception as exc:
-            await emit("error", message=f"no microphone: {exc}")
-            await set_state("error")
-            return
-        if _RECORD_CANCEL.is_set():
-            return  # cancelled mid-recording; caller already set state
+            while await _listen_turn() and (_PENDING is not None or _DICTATING):
+                pass
+        finally:
+            _start_wakeword()
 
-        await set_state("thinking")
-        text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
-        await emit("transcript", text=text, final=True)
-        if not text:
-            await set_state("idle")   # shrug: never call the LLM on silence
-            return
 
-        await respond(text)
+async def _listen_turn():
+    """record -> transcribe -> respond -> speak. False if nothing was said."""
+    global _RECORD_CANCEL
+    tts.stop_speaking()
+    await set_state("listening")
+
+    async def on_level(v):
+        await emit("level", rms=v)
+
+    cancel = _RECORD_CANCEL = threading.Event()
+    try:
+        pcm = await audio.record(CFG, on_level, cancel_event=cancel)
+    except Exception as exc:
+        _clear_followups()
+        await emit("error", message=f"no microphone: {exc}")
+        await set_state("error")
+        return False
     finally:
-        _start_wakeword()
+        cancel.set()   # task.cancel() can't stop the recording thread; this does
+
+    await set_state("thinking")
+    text = await asyncio.to_thread(stt.transcribe, pcm, CFG)
+    await emit("transcript", text=text, final=True)
+    if not text:
+        _clear_followups()
+        await set_state("idle")   # shrug: never call the LLM on silence
+        return False
+
+    if not normalize(text):   # just "hey jarvis" again: still our turn to listen
+        return await _listen_turn()
+    await respond(text)
+    return True
 
 
 async def voice_loop():
@@ -249,6 +344,7 @@ async def handle_client_message(msg):
             await asyncio.sleep(0)  # let the task actually start
         return
     if kind == "cancel":
+        _clear_followups()
         tts.stop_speaking()
         if _RECORD_CANCEL is not None:
             _RECORD_CANCEL.set()
@@ -285,9 +381,65 @@ def _start_wakeword():
     loop = asyncio.get_running_loop()
 
     def fire():
-        asyncio.run_coroutine_threadsafe(on_hotkey(), loop)
+        asyncio.run_coroutine_threadsafe(on_wake(), loop)
 
-    wakeword.start(WAKE_MODEL, CFG, fire)
+    def broken():
+        asyncio.run_coroutine_threadsafe(_mic_lost(), loop)
+
+    wakeword.start(WAKE_MODEL, CFG, fire, broken)
+
+
+async def _popup(message):
+    """Desktop notification. True if it was shown."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "notify-send", "--app-name=Flames", "--", "Flames", message)
+        return await asyncio.wait_for(proc.wait(), 5) == 0
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+async def _mic_lost():
+    """Going deaf silently looks like Flames ignoring you, so say it."""
+    message = "I can't reach the microphone. I'll keep trying."
+    await emit("error", message=message)
+    await _popup(message)
+
+
+async def on_wake():
+    """Unlike the hotkey, the wake word can only ever start listening. It must
+    not cancel or barge in, and anyone in earshot can say it, so it does
+    nothing while the screen is locked."""
+    if _ACTIVE_TASK is not None and not _ACTIVE_TASK.done():
+        return   # that task re-arms the listener when it ends
+    if await system.is_locked():
+        wakeword.stop()
+        _start_wakeword()   # the listener exits after each detection
+        return
+    await handle_client_message({"type": "activate"})
+
+
+async def announce(message):
+    """Deliver a due reminder: notification at once, speech when free."""
+    shown = await _popup(message)
+
+    async def say():
+        async with _LISTEN_LOCK:
+            wakeword.stop()   # or it would hear Flames talking
+            try:
+                await _speak_and_finish(message, True)
+            finally:
+                _start_wakeword()
+
+    global _ACTIVE_TASK
+    while _ACTIVE_TASK is not None and not _ACTIVE_TASK.done():
+        await asyncio.wait({_ACTIVE_TASK})
+    task = _ACTIVE_TASK = asyncio.ensure_future(say())
+    await asyncio.wait({task})   # cut short by the hotkey still counts as told
+    if not task.cancelled() and task.exception():
+        print(f"reminder speech failed: {task.exception()!r}", flush=True)
+        if not shown:
+            raise task.exception()   # nobody was told: reminders.py will retry
 
 
 # Binding to loopback alone doesn't stop cross-site WebSocket hijacking — WS
@@ -312,7 +464,7 @@ async def serve():
                                 origins=ALLOWED_WS_ORIGINS):
         print(f"flames listening on ws://127.0.0.1:{CFG.ui.ws_port}", flush=True)
         await set_state("idle")
-        await asyncio.Future()   # run forever
+        await reminders.watch(announce)   # runs forever
 
 
 async def on_hotkey():
@@ -334,8 +486,7 @@ async def on_hotkey():
         _ACTIVE_TASK = asyncio.ensure_future(listen_once())
         await asyncio.sleep(0)  # let the task actually start
         return
-    _ACTIVE_TASK = asyncio.ensure_future(listen_once())
-    await asyncio.sleep(0)
+    await handle_client_message({"type": "activate"})
 
 
 # ponytail: pynput grabs the key on X11 with no desktop configuration. If it

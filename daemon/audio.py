@@ -76,8 +76,10 @@ class Player:
 
 
 import queue
+import time
 
 BLOCK_MS = 100
+STALL_S = 3   # a stream that delivers nothing for this long is dead
 
 
 class SilenceDetector:
@@ -85,14 +87,17 @@ class SilenceDetector:
 
     Ignores leading silence entirely (the user may take a moment to start),
     then ends the recording after `silence_ms` of continuous quiet.
+    Gives up after `start_timeout_s` if nobody speaks at all.
     Hard-stops at `max_record_s` so a stuck gate cannot record forever.
     """
 
-    def __init__(self, rms_threshold, silence_ms, max_record_s, block_ms=BLOCK_MS):
+    def __init__(self, rms_threshold, silence_ms, max_record_s, block_ms=BLOCK_MS,
+                 start_timeout_s=None):
         self._threshold = rms_threshold
         self._silence_ms = silence_ms
         self._max_ms = max_record_s * 1000
         self._block_ms = block_ms
+        self._start_ms = (start_timeout_s or max_record_s) * 1000
         self._started = False
         self._silent_ms = 0
         self._elapsed_ms = 0
@@ -107,7 +112,9 @@ class SilenceDetector:
             self._silent_ms += self._block_ms
         if self._elapsed_ms >= self._max_ms:
             return True
-        return self._started and self._silent_ms >= self._silence_ms
+        if not self._started:
+            return self._elapsed_ms >= self._start_ms
+        return self._silent_ms >= self._silence_ms
 
 
 def _record_blocking(cfg, on_level_threadsafe, cancel_event):
@@ -116,7 +123,8 @@ def _record_blocking(cfg, on_level_threadsafe, cancel_event):
     blocksize = int(CAPTURE_RATE * BLOCK_MS / 1000)
     q = queue.Queue()
     detector = SilenceDetector(cfg.audio.rms_threshold, cfg.audio.silence_ms,
-                              cfg.audio.max_record_s)
+                              cfg.audio.max_record_s,
+                              start_timeout_s=cfg.audio.start_timeout_s)
     frames = []
 
     def callback(indata, frames_count, time_info, status):
@@ -124,6 +132,7 @@ def _record_blocking(cfg, on_level_threadsafe, cancel_event):
 
     with sd.RawInputStream(samplerate=CAPTURE_RATE, channels=1, dtype="int16",
                            blocksize=blocksize, callback=callback):
+        heard_at = time.monotonic()
         while True:
             # asyncio task.cancel() cannot preempt a running OS thread, so
             # cancellation is a plain threading.Event checked every block
@@ -134,7 +143,10 @@ def _record_blocking(cfg, on_level_threadsafe, cancel_event):
             try:
                 block = q.get(timeout=0.1)
             except queue.Empty:
+                if time.monotonic() - heard_at > STALL_S:
+                    raise RuntimeError("it stopped sending audio")
                 continue
+            heard_at = time.monotonic()
             frames.append(block)
             level = rms_s16le(block, cfg.tts.level_gain)
             on_level_threadsafe(level)

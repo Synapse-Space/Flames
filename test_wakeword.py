@@ -81,4 +81,35 @@ if __name__ == "__main__":
     finally:
         wakeword._watch_blocking = saved
         wakeword.stop()
+    # a mic that fails twice, then works: reported once, never fatal
+    calls, errors, retry = [], [], wakeword.RETRY_S
+
+    def flaky(*a):
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("no mic")
+    once, wakeword._watch_once, wakeword.RETRY_S = wakeword._watch_once, flaky, 0.01
+    sys.modules["sounddevice"] = types.SimpleNamespace(
+        _terminate=lambda: None, _initialize=lambda: None)
+    wakeword._watch_blocking(wm, .5, None, threading.Event(), lambda: errors.append(1))
+    wakeword._watch_once, wakeword.RETRY_S = once, retry
+    assert (len(calls), len(errors)) == (3, 1)
+
+    # a stream that opens but never delivers must raise, not hang
+    class DeadMic:
+        def __init__(self, **kw): pass
+        def __enter__(self): pass
+        def __exit__(self, *a): pass
+    sys.modules["sounddevice"].RawInputStream = DeadMic
+    import audio
+    wakeword.STALL_S = audio.STALL_S = 0.3
+    for fn in (lambda: wakeword._watch_once(wm, .5, None, threading.Event()),
+               lambda: audio._record_blocking(CFG, lambda v: None, None)):
+        try:
+            fn()
+            assert False, "must raise"
+        except RuntimeError:
+            pass
+    d = audio.SilenceDetector(.045, 1200, 30, start_timeout_s=8)
+    assert [d.update(0) for _ in range(80)].index(True) == 79
     print("test_wakeword: ok")
