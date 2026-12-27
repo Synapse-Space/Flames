@@ -238,7 +238,6 @@ if __name__ == "__main__":
         (root / "fav" / "pytest.ini").write_text("")
         dev.LOG_PATH = Path(d) / "logs" / "last-test.log"
         cfg = NS(places=NS(roots=[str(root)], aliases=NS(favourite=str(root / "fav"))),
-                 cloud=NS(api_key_env="FLAMES_CLOUD_KEY", base_url_env="FLAMES_CLOUD_BASE_URL"),
                  dev=NS(test_timeout_s=2, tests=NS(over="prog 'two words'",
                                                    fake=f"{sys.executable} t.py")))
         test_git(root, cfg)

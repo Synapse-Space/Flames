@@ -192,12 +192,6 @@ def _uses_pytest(path):
             or any((path / "tests").rglob("*.py")))
 
 
-def _child_env(cfg):
-    """Project code has no business seeing the assistant's own credentials."""
-    ours = {cfg.cloud.api_key_env, cfg.cloud.base_url_env}
-    return {k: v for k, v in os.environ.items() if k not in ours}
-
-
 async def run_tests(path, label, argv, cfg):
     timeout = cfg.dev.test_timeout_s
     # Output goes straight to the file, so memory stays flat however much is
@@ -210,7 +204,7 @@ async def run_tests(path, label, argv, cfg):
         raise CommandError("I couldn't write the test log.") from None
     with log:
         proc = await _start(argv, cwd=path, stdout=log, stderr=asyncio.subprocess.STDOUT,
-                            env=_child_env(cfg) | {"CI": "1"})
+                            env=os.environ | {"CI": "1"})
         try:
             code = await _finish(proc, proc.wait(), timeout)
         except asyncio.TimeoutError:

@@ -29,7 +29,10 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
 
 ## Tests
 
-    python test_pipeline.py
+    for t in test_*.py; do .venv/bin/python "$t" || echo "FAILED: $t"; done
+
+`test_pipeline.py` uses the real microphone, speakers, ollama and GitHub. The other files fake
+all hardware and desktop calls, so they are safe to run while you work.
 
 ## Notes
 
@@ -44,9 +47,6 @@ A local-first voice assistant for Ubuntu GNOME/X11 with an animated desktop avat
   the local model permanently. `FLAMES_CLOUD_KEY` and `FLAMES_CLOUD_BASE_URL` (see
   `.env.example`) are only needed once you have a real cloud endpoint; `config.toml` never
   holds either value directly, only the *names* of the env vars that do.
-- Running `python test_pipeline.py` writes to your real `~/.config/flames/state.json`
-  (position and private-mode persistence are exercised by the test suite). If you've been
-  dragging the avatar around, re-check that file after a test run.
 - **Electron sandbox:** if `npm start` fails with "SUID sandbox helper binary was found, but
   is not configured correctly", either run `sudo chown root:root
   node_modules/electron/dist/chrome-sandbox && sudo chmod 4755
@@ -82,8 +82,8 @@ project.
 | Drag the orb | move it; position persists to `~/.config/flames/state.json` |
 | Say "go private" | pin all inference to the local model |
 | Say "go public" | allow the cloud again |
-| Say "open `<app>`" / "close `<app>`" | Launches or closes a configured app (see `[apps]` in `daemon/config.toml`) |
-| Say "lock the screen" | Locks your session |
+| Say "hey jarvis" | idle → listen (ignored while the screen is locked) |
+| Say any command below | see [Voice commands](#voice-commands) |
 | Say "what's my briefing" | Learning topic + trending GitHub repo, generated once per day and cached |
 | Say "forget everything" / "start fresh" / "new conversation" | Clears conversation history immediately |
 
@@ -102,23 +102,41 @@ to what's happening rather than looping.
 | speaking | green, amplitude follows the output audio |
 | error | red, flat — shown with a caption (e.g. "daemon offline") |
 
-## Desktop actions
+## Voice commands
 
-Three fixed commands, matched before the LLM ever sees the transcript — see
-`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md` for the full design.
+Matched by fixed patterns before the LLM sees the transcript; the LLM never triggers an action.
 
-- **"open `<name>`"** — `<name>` must be a key in `daemon/config.toml`'s `[apps]` table.
-  Unlisted names are rejected, never guessed.
-- **"close `<name>`"** — sends `WM_DELETE_WINDOW` (like clicking the window's X), so the
-  app gets its own chance to prompt for unsaved changes. Flames asks its own "close it
-  anyway?" confirmation unless the app is known to mark its title when modified (currently
-  gedit, gimp, libreoffice, code) *and* its title carries no such marker right now.
-- **"lock the screen"** — `loginctl lock-session`.
-- Confirmation is single-turn: anything other than a clear yes ("yes", "yeah", "do it",
-  "confirm", "go ahead") cancels the pending action rather than waiting indefinitely.
+| Area | Examples |
+|---|---|
+| Apps | "open Firefox", "close Chrome", "switch to code" (any installed app) |
+| Windows | "minimize Chrome", "maximize this", "restore the terminal", "make this full screen" |
+| Layout | "tile Chrome left", "move this to workspace 2", "next workspace", "show desktop" |
+| Folders | "open news wave in Antigravity", "open downloads in terminal", "open flames in code" |
+| Sound and screen | "volume up", "set volume to 40 percent", "mute", "brightness down", "take a screenshot" |
+| Switches | "turn on do not disturb", "turn off Wi-Fi", "Bluetooth status", "lock the screen" |
+| Media | "pause", "next song", "what's playing" |
+| Timers | "set a timer for 5 minutes", "remind me to call the bank at 5 pm", "list my reminders" |
+| Dev | "git status of news wave", "run tests in flames" |
+| Work modes | "start work" (steps are in `[work_modes]`) |
+| Web | "search for python queues" |
+| Dictation | "type hello world"; "start dictation" … "stop dictation" |
 
-Requires `wmctrl` (`sudo apt-get install -y wmctrl`) for the close action; open and lock work
-without it.
+- **Folders** come only from `[places]` in `daemon/config.toml`: children of its roots, plus its
+  aliases. A spoken name is never used as a path. Unclear names get "Did you mean X or Y?".
+- **Confirmation:** closing windows (unless a single window shows it has nothing unsaved), running
+  tests, and turning off Wi-Fi or Bluetooth all ask first. The mic reopens for the answer. The
+  whole reply must be a yes; anything else cancels, and the question expires after 45 seconds.
+- **Windows** are matched by application class, never by title.
+- **Dictation** types printable text only. It never presses Enter or Tab.
+- **Reminders** live in `~/.config/flames/reminders.json` and survive a restart. Only the running
+  daemon announces them; `--text` mode does not.
+- **Test output** is saved to `~/.local/share/flames/last-test.log`.
+- **Wake word:** anyone within earshot can use it while the screen is unlocked. Set `[wake_word]
+  enabled = false` to use only the hotkey.
+
+Needs `wmctrl`, `xdotool`, `x11-utils` (xprop), `wpctl`, `imagemagick` (screenshots) and
+`libnotify-bin`. Windows on a secondary monitor can't change workspace, because GNOME by default
+only switches the primary one.
 
 ## Daily briefing
 
@@ -147,10 +165,8 @@ just tell you" actually works.
 - Chat-only scope: action/briefing replies are deterministic one-shot commands, not something
   you'd naturally follow up on conversationally, so they never touch history.
 
-## Not in v1
+## Not included
 
-Wake word, LLM tool-calling, Wayland, and any desktop action beyond open/close/lock (shutdown,
-restart, sleep, arbitrary files/URLs). See the design docs at
-`docs/superpowers/specs/2026-08-17-flames-voice-overlay-design.md`,
-`docs/superpowers/specs/2026-08-18-flames-desktop-actions-design.md`, and
-`docs/superpowers/specs/2026-08-19-flames-daily-briefings-design.md`.
+LLM tool-calling, Wayland, shutdown/restart/sleep, repeating reminders, and muting the microphone.
+See `docs/superpowers/specs/` for the original design docs; `daemon/desktop.py` and
+`daemon/system.py` replace the `actions.py` described there.

@@ -2,6 +2,8 @@
 window, model or network is touched. Run: python test_main.py"""
 import asyncio
 import inspect
+import os
+import subprocess
 import sys
 import time
 import traceback
@@ -120,6 +122,13 @@ async def test_every_family_is_reachable_through_main():
                  "Minimize Chrome.", "Open flames in terminal.", "Start dictation.",
                  "Hey Jarvis, open Chrome, please.", "Take a screenshot."):
         assert main.match_command(text) is not None, text
+
+
+def test_children_never_inherit_cloud_credentials():
+    os.environ["FLAMES_CLOUD_KEY"] = os.environ["FLAMES_CLOUD_BASE_URL"] = "x"
+    main.drop_credentials()
+    out = subprocess.run(["env"], capture_output=True, text=True).stdout
+    assert "FLAMES_CLOUD" not in out
 
 
 async def test_config_work_mode_steps_are_all_known():

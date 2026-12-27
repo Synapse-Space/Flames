@@ -39,7 +39,7 @@ hotkey = "<ctrl>+<alt>+<space>"
 private_mode = false
 
 [system]
-prompt = "You are Flames, a terse desktop assistant. Answer in at most three short sentences. You are spoken aloud, so never use markdown, lists, or code blocks."
+prompt = "You are Flames, a terse desktop assistant. Answer in at most three short sentences. You are spoken aloud, so never use markdown, lists, or code blocks. You cannot control the computer yourself: if asked to do something on it, say you didn't recognise that command. Never claim you did it."
 history_turns = 6   # in-memory only, resets on restart; say "forget everything" to clear early
 
 [apps]

@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -508,6 +509,13 @@ def start_hotkey(loop):
     print(f"hotkey {CFG.ui.hotkey} armed", flush=True)
 
 
+def drop_credentials():
+    """ROUTER has read them by now. Everything Flames launches (apps, terminals,
+    project tests) inherits this environment and has no business seeing them."""
+    for name in (CFG.cloud.api_key_env, CFG.cloud.base_url_env):
+        os.environ.pop(name, None)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="flames")
     ap.add_argument("--text", action="store_true",
@@ -515,6 +523,7 @@ def main():
     ap.add_argument("--silent", action="store_true",
                     help="skip TTS (fast iteration on the LLM path)")
     args = ap.parse_args()
+    drop_credentials()
     if args.text:
         asyncio.run(text_loop(speak_aloud=not args.silent))
     else:
